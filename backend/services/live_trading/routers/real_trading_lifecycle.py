@@ -407,7 +407,10 @@ async def start_trading(
 
         # 3. 沙箱模拟盘执行
         result = {"status": "success", "mode": "SIMULATION"}
-        from backend.services.trade.sandbox.manager import sandbox_manager
+        from backend.services.trade.sandbox.manager import (
+            SandboxPoolBusyError,
+            sandbox_manager,
+        )
 
         try:
             sandbox_run_id = sandbox_manager.submit_strategy(
@@ -421,8 +424,12 @@ async def start_trading(
             logger.info(
                 f"[Sim] 用户 {resolved_user_id} 启动了沙箱模拟盘 {strategy_name} -> PID Task"
             )
+        except SandboxPoolBusyError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"沙箱启动失败: {str(e)}")
+            raise HTTPException(
+                status_code=500, detail=f"沙箱启动失败: {str(e)}"
+            ) from e
 
         # 4. 状态持久化（started_at 锚定调仓节奏，code_str 保障重启可恢复）
         import hashlib as _hashlib
@@ -823,6 +830,28 @@ async def get_status(
                 type(active_data).__name__,
             )
             active_data = {}
+        # 启动快照的 trading_permission 会停在启动时的窗口判定（如前一天启动
+        # window_pending），这里按最新推理窗口重算并回写，避免一直显示观察态。
+        try:
+            from backend.services.live_trading.services.active_permission_service import (
+                refresh_active_permission,
+            )
+
+            refreshed = await refresh_active_permission(
+                db=db,
+                redis_client=redis,
+                tenant_id=resolved_tenant_id,
+                user_id=resolved_user_id,
+            )
+            if isinstance(refreshed, dict):
+                active_data = refreshed
+        except Exception as exc:  # noqa: BLE001 - 刷新失败沿用快照
+            logger.warning(
+                "refresh active strategy permission failed tenant=%s user=%s: %s",
+                resolved_tenant_id,
+                resolved_user_id,
+                exc,
+            )
         active_strat_id = active_data.get("strategy_id")
         current_mode = active_data.get("mode", "SIMULATION")
         if isinstance(active_data.get("execution_config"), dict):

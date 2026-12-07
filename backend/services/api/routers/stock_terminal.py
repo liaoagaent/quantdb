@@ -185,7 +185,9 @@ def _rebuild_universe(asof: str | None) -> tuple[pd.DataFrame, str]:
 
     detail_cols = [
         "Symbol", "Name", "rs_hyname", "Zsz", "Ltsz", "DynaPE", "PB_MRQ",
-        "StaffNum", "MainBusiness", "IPO_Price", "ZTPrice", "DTPrice",
+        # 员工人数：QuantDB 新版 instrument_list.parquet 叫 emp_num，
+        # 旧版 instrument_detail.parquet 叫 StaffNum，两个都保留（缺失的会被 keep 过滤）。
+        "emp_num", "StaffNum", "MainBusiness", "IPO_Price", "ZTPrice", "DTPrice",
         "RZRQ", "HSGT", "STGP", "IsSTGP", "IsHKGP", "J_zgb", "FreeLtgb", "BetaValue",
         "BelongHS300",
     ]
@@ -491,11 +493,13 @@ import re as _re
 _SYMBOL_RE = _re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
 
 # 财务三表 + 每股指标 关键字段（单位: 元；输出统一转亿元）
+# 注意：列名须与 3_financial_data 现行 parquet 对齐（2026-11 服务器实测）；
+# income 已无 total_operating_cost/sale_expense/inc_tax（无来源，已移除），
+# pershare 现行列为 net_roe/gross_margin/net_profit_margin/sales_cash_to_revenue。
 _INCOME_COLS = {
-    "revenue": "营业收入", "total_operating_cost": "营业成本",
+    "revenue": "营业收入",
     "oper_profit": "营业利润", "net_profit_excl_min_int_inc": "归母净利润",
-    "research_expenses": "研发费用", "sale_expense": "销售费用",
-    "inc_tax": "所得税",
+    "research_expenses": "研发费用",
 }
 _BALANCE_COLS = {
     "tot_assets": "总资产", "tot_liab": "总负债", "total_equity": "股东权益",
@@ -509,10 +513,10 @@ _CASHFLOW_COLS = {
     "net_cash_flows_fnc_act": "筹资现金流净额",
 }
 _PERSHARE_COLS = {
-    "equity_roe": "ROE(%)", "gross_profit": "毛利率(%)", "net_profit": "净利率(%)",
+    "net_roe": "ROE(%)", "gross_margin": "毛利率(%)", "net_profit_margin": "净利率(%)",
     "inc_revenue_rate": "营收增速(%)", "inc_net_profit_rate": "净利增速(%)",
     "s_fa_eps_basic": "EPS(元)", "s_fa_bps": "每股净资产(元)",
-    "sales_cash_flow": "销售现金流比",
+    "sales_cash_to_revenue": "销售现金流比",
 }
 
 # /series 时序组: (DuckDB 视图, 输出列)
@@ -2117,13 +2121,16 @@ async def stock_profile(
         "pct_change": _safe_f(r.get("pct_change")),
         "total_mv": _safe_f(r.get("Zsz")),       # 亿元
         "float_mv": _safe_f(r.get("Ltsz")),      # 亿元
-        "total_share": _safe_f(r.get("J_zgb")),  # 股
+        "total_share": _safe_f(r.get("J_zgb")),  # 股（instrument_list.parquet 实测：600036.SH=25219845000股）
         "free_float_share": _safe_f(r.get("FreeLtgb")),
         "pe_dynamic": _safe_f(r.get("DynaPE")),
         "pb": _safe_f(r.get("PB_MRQ")),
         "dividend_yield": dividend_yield,
         "beta": _safe_f(r.get("BetaValue")),
-        "staff_num": _safe_f(r.get("StaffNum")),
+        # 员工人数（QuantDB emp_num；旧版 parquet 字段名为 StaffNum）
+        "staff_num": _safe_f(
+            r.get("emp_num") if r.get("emp_num") is not None else r.get("StaffNum")
+        ),
         "main_business": _g("MainBusiness"),
         "ipo_price": _safe_f(r.get("IPO_Price")),
         "limit_up_price": _safe_f(r.get("ZTPrice")),

@@ -14,6 +14,12 @@ const { Title, Text } = Typography;
 
 const RUNNING_STATUS = ['running', 'cancelling'];
 
+const LAG_TEXT_COLOR: Record<string, string> = {
+  aligned: '#16a34a',
+  ahead: '#d97706',
+  behind: '#dc2626',
+};
+
 const JOB_COLUMNS: ColumnsType<QlibJob> = [
   { title: '任务', dataIndex: 'kind', width: 110, render: () => '本地重建 Qlib' },
   {
@@ -182,15 +188,39 @@ export const AdminQlibDataPanel: React.FC = () => {
                 <span>其他 {ins?.other ?? 0}</span>
               </Space>
             </Descriptions.Item>
+            <Descriptions.Item label="标的构成">
+              <Space split={<Text type="secondary">/</Text>}>
+                <span>股票 {ins?.stock ?? 0}</span>
+                <span className={(ins?.etf ?? 0) > 0 ? 'text-indigo-600 font-semibold' : undefined}>ETF {ins?.etf ?? 0}</span>
+                <span>指数 {ins?.index ?? 0}</span>
+              </Space>
+            </Descriptions.Item>
             <Descriptions.Item label="特征标的数">{qlib.feature_dirs_total ?? 0} 个</Descriptions.Item>
             <Descriptions.Item label="上游 parquet 最新">{status?.parquet_latest_date ? `${status.parquet_latest_date.slice(0,4)}-${status.parquet_latest_date.slice(4,6)}-${status.parquet_latest_date.slice(6)}` : '—'}</Descriptions.Item>
-            <Descriptions.Item label="对齐情况" span={2}>
+            <Descriptions.Item label="ETF 池标的">{status?.etf?.instruments ?? 0} 只</Descriptions.Item>
+            <Descriptions.Item label="ETF parquet 最新">
+              {status?.etf?.parquet_latest_date
+                ? `${status.etf.parquet_latest_date.slice(0,4)}-${status.etf.parquet_latest_date.slice(4,6)}-${status.etf.parquet_latest_date.slice(6)}`
+                : '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="ETF 对齐" span={2}>
+              {status?.etf?.lag_hint ? (
+                <Text style={{ color: LAG_TEXT_COLOR[status.etf.lag_status || ''] || '#dc2626' }}>
+                  {status.etf.lag_hint}
+                </Text>
+              ) : <Text type="secondary">—</Text>}
+            </Descriptions.Item>
+            <Descriptions.Item label="对齐情况" span={3}>
               {status?.lag_hint ? (
-                status.lag_status === 'aligned'
-                  ? <Tag color="green">{status.lag_hint}</Tag>
-                  : status.lag_status === 'ahead'
-                  ? <Tag color="red">{status.lag_hint}</Tag>
-                  : <Tag color="orange">{status.lag_hint}</Tag>
+                <Text
+                  style={{
+                    color: status.lag_status === 'ahead'
+                      ? '#dc2626'
+                      : LAG_TEXT_COLOR[status.lag_status || ''] || '#d97706',
+                  }}
+                >
+                  {status.lag_hint}
+                </Text>
               ) : <Text type="secondary">—</Text>}
             </Descriptions.Item>
           </Descriptions>

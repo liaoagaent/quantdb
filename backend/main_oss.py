@@ -81,6 +81,7 @@ def get_workers_config() -> dict:
         "engine": 1,
         "trade": 1,
         "stream": 1,
+        "mcp": 1,
     }
     # 支持环境变量覆盖
     return {
@@ -88,6 +89,7 @@ def get_workers_config() -> dict:
         "engine": int(os.getenv("ENGINE_WORKERS", default_workers["engine"])),
         "trade": int(os.getenv("TRADE_WORKERS", default_workers["trade"])),
         "stream": int(os.getenv("STREAM_WORKERS", default_workers["stream"])),
+        "mcp": int(os.getenv("MCP_WORKERS", default_workers["mcp"])),
     }
 
 
@@ -98,6 +100,7 @@ def get_service_ports() -> dict:
         "engine": int(os.getenv("ENGINE_PORT", "8001")),
         "trade": int(os.getenv("TRADE_PORT", "8002")),
         "stream": int(os.getenv("STREAM_PORT", "8003")),
+        "mcp": int(os.getenv("MCP_PORT", "8010")),
     }
 
 
@@ -157,6 +160,20 @@ def run_stream_service(port: int, workers: int = 1):
     )
 
 
+def run_mcp_service(port: int, workers: int = 1):
+    """运行 MCP 服务（Streamable HTTP，单 worker）"""
+    import uvicorn
+
+    logger.info(f"Starting MCP service on port {port} with {workers} workers")
+    uvicorn.run(
+        "backend.services.mcp.main:app",
+        host="0.0.0.0",
+        port=port,
+        workers=workers,
+        access_log=False,
+    )
+
+
 def run_single_service(service_name: str, port: int, workers: int = 1):
     """运行单个服务（用于调试或按需启动）"""
     service_runners = {
@@ -164,6 +181,7 @@ def run_single_service(service_name: str, port: int, workers: int = 1):
         "engine": run_engine_service,
         "trade": run_trade_service,
         "stream": run_stream_service,
+        "mcp": run_mcp_service,
     }
 
     if service_name not in service_runners:
@@ -204,6 +222,10 @@ def run_all_services():
         ("trade", run_trade_service, (ports["trade"], workers_config["trade"])),
         ("stream", run_stream_service, (ports["stream"], workers_config["stream"])),
     ]
+    if os.getenv("MCP_ENABLED", "true").lower() != "false":
+        services.append(
+            ("mcp", run_mcp_service, (ports["mcp"], workers_config["mcp"]))
+        )
     # OSS 部署有独立的 celery-worker 容器消费同一个 broker/队列。若这里再起一个内嵌
     # worker，两者会瓜分队列消息，导致定时任务随机落在主容器内（日志与结果都不在
     # celery 容器里），且 solo 单进程被长任务阻塞会拖垮 API 进程树。
@@ -241,6 +263,8 @@ def run_all_services():
     logger.info(f"  Engine:       http://localhost:{ports['engine']}")
     logger.info(f"  Trade:        http://localhost:{ports['trade']}")
     logger.info(f"  Stream:       http://localhost:{ports['stream']}")
+    if os.getenv("MCP_ENABLED", "true").lower() != "false":
+        logger.info(f"  MCP:          http://localhost:{ports['mcp']}/mcp")
     logger.info("=" * 60)
 
     # Supervision loop: detect dead/zombie children and respawn with exponential-backoff cap
@@ -661,6 +685,35 @@ def _ensure_stock_pool() -> None:
         logger.warning("全局股票池初始化失败（不影响启动）: %s", e)
 
 
+def _ensure_storage_quota_reconcile() -> None:
+    """启动期重建存储配额台账（幂等，失败仅告警，准入保持关闭）。
+
+    ``reconcile_local_storage`` 全仓库此前无调用点，
+    ``storage_quota_state.ready`` 会永远停在种子值 FALSE，
+    所有走 ``write_quota_managed_local_file`` 的写盘（因子物化/
+    导出、面板、pipeline 产物等）都会被 fail-closed 拒绝。
+
+    开关 ``QM_STORAGE_RECONCILE_ON_STARTUP``：默认开启（缺省/非显式
+    关闭值即跑）；显式设为 0/false/no/off 可跳过（例如由外部
+    Job/Operator 负责对账的多副本部署）。
+    对账失败不抛错：ready 保持 FALSE，写盘继续被拒，靠告警发现，
+    绝不静默放行。
+    """
+    raw = os.getenv("QM_STORAGE_RECONCILE_ON_STARTUP", "true").strip().lower()
+    if raw in {"0", "false", "no", "off", "disabled"}:
+        logger.info("存储配额启动对账已跳过（QM_STORAGE_RECONCILE_ON_STARTUP=%s）", raw)
+        return
+    try:
+        import asyncio
+
+        from backend.shared.storage_quota_ledger import reconcile_local_storage
+
+        asyncio.run(reconcile_local_storage())
+        logger.info("存储配额启动对账完成（ready=TRUE）")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("存储配额启动对账失败（准入保持关闭，不影响启动）: %s", e)
+
+
 def main():
     """主入口"""
     # 启动前确保数据库表结构完整
@@ -669,6 +722,8 @@ def main():
     _ensure_seed_admin()
     # 启动期确保全局股票池表结构与内置池 seed（幂等，失败不影响启动）
     _ensure_stock_pool()
+    # 启动期重建存储配额台账（幂等；失败时准入保持关闭）
+    _ensure_storage_quota_reconcile()
 
     service_mode = os.getenv("SERVICE_MODE", "all").lower().strip()
     ports = get_service_ports()
@@ -678,11 +733,11 @@ def main():
 
     if service_mode == "all":
         run_all_services()
-    elif service_mode in ("api", "engine", "trade", "stream"):
+    elif service_mode in ("api", "engine", "trade", "stream", "mcp"):
         run_single_service(service_mode, ports[service_mode], workers_config[service_mode])
     else:
         logger.error(f"Unknown SERVICE_MODE: {service_mode}")
-        logger.info("Valid modes: all, api, engine, trade, stream")
+        logger.info("Valid modes: all, api, engine, trade, stream, mcp")
         sys.exit(1)
 
 

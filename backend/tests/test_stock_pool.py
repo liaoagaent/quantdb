@@ -50,10 +50,37 @@ class TestNormalize:
             ("600036", "600036.SH"),
             ("SZ000001", "000001.SZ"),
             ("830001", "830001.BJ"),
+            # ETF：沪市 51/52/53/55/56/58，深市 15/16
+            ("510300", "510300.SH"),
+            ("159915", "159915.SZ"),
+            ("530000", "530000.SH"),
+            ("551000", "551000.SH"),
+            ("SH510300", "510300.SH"),
         ],
     )
     def test_cn_storage_symbol(self, raw, expected):
         assert sp_normalize.to_storage_symbol(raw, "CN") == expected
+
+    @pytest.mark.parametrize(
+        "code,expected",
+        [
+            ("510300.SH", True),
+            ("512880.SH", True),
+            ("588000.SH", True),
+            ("530000.SH", True),
+            ("551000.SH", True),
+            ("159915.SZ", True),
+            ("161725.SZ", True),
+            ("sh510300", True),
+            ("600036.SH", False),
+            ("300750.SZ", False),
+            ("830001.BJ", False),
+        ],
+    )
+    def test_is_etf(self, code, expected):
+        from backend.shared.stock_utils import StockCodeUtil
+
+        assert StockCodeUtil.is_etf(code) is expected
 
     def test_cn_api_symbol_is_prefix(self):
         assert sp_normalize.to_api_symbol("600036.SH", "CN") == "SH600036"
@@ -137,6 +164,24 @@ class TestBuiltins:
 
     def test_get_builtin_is_case_insensitive(self):
         assert sp_builtins.get_builtin("CSI300") is sp_builtins.get_builtin("csi300")
+
+    def test_builtin_pool_types_accepted_by_dto(self):
+        """内置池类型必须能被 StockPool DTO 接受。
+
+        回归护栏：新增 system_etf 时漏改 schemas.PoolType，列表接口读库即 500。
+        """
+        from backend.shared.stock_pool.schemas import StockPool
+
+        for pool in sp_builtins.BUILTIN_POOLS:
+            dto = StockPool(
+                pool_id=pool.pool_id,
+                code=pool.code,
+                name=pool.name,
+                market=pool.market,
+                pool_type=pool.pool_type,
+                is_system=True,
+            )
+            assert dto.pool_type == pool.pool_type
 
 
 # ---------------------------------------------------------------------------
@@ -699,7 +744,7 @@ class TestP3BacktestBridge:
             QlibBacktestRequest,
         )
 
-        req = QlibBacktestRequest(pool_id="pool:csi300")
+        req = QlibBacktestRequest(pool_id="pool:csi300", user_id="10000001")
         assert req.pool_id == "pool:csi300"
         assert req.universe == "all"  # 默认不动，由运行时覆盖
 

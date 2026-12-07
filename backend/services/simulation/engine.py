@@ -326,7 +326,8 @@ class SimulationEngine:
                 None 时若 run_id 以 bootstrap_ 开头则自动开启
             max_orders: 单轮订单数上限（对应 live_trade_config.max_orders_per_cycle）。
                 卖单（减仓/风控）优先且不占额度，买入超出部分被丢弃。
-                建仓轮（当前无持仓）上限不会低于策略 topk，避免账户永久少配。
+                建仓轮（当前无持仓）与补仓轮（持仓少于 topk）上限不低于策略
+                topk，避免账户因止损清仓后永久少配。
 
         Returns:
             执行报告
@@ -542,10 +543,15 @@ class SimulationEngine:
                 orders = self._apply_max_buy_drop_gate(
                     orders, live_ticks=live_ticks, tenant=tenant, user_id=uid
                 )
+                strategy_topk = int(getattr(strategy_config, "topk", 0) or 0)
                 effective_max_orders = self._resolve_max_orders(
                     max_orders,
-                    topk=int(getattr(strategy_config, "topk", 0) or 0),
+                    topk=strategy_topk,
                     is_build=not position_symbols,
+                    # 持仓少于 topk：本轮是补仓轮（止损/风控清掉的仓位），
+                    # 单轮上限必须跟着缺口放开，否则每次只能补 20 只。
+                    is_refill=0 < len(position_symbols) < strategy_topk,
+                    held_count=len(position_symbols),
                 )
                 if effective_max_orders > 0:
                     orders = self._truncate_orders(orders, effective_max_orders)
@@ -957,9 +963,22 @@ class SimulationEngine:
 
         ticks = dict(await fetch_series_ticks(symbols))
         missing = [symbol for symbol in dict.fromkeys(symbols) if symbol not in ticks]
-        if missing:
-            # 全市场快照不依赖 WS 订阅落序列；与手动撮合共用新鲜度检查。
-            ticks.update(await fetch_snapshot_ticks(missing))
+        # 涨跌停需要今日昨收：series 未带 pre_close 的标的补读快照（批量一次）。
+        need_pre_close = [
+            symbol
+            for symbol, tick in ticks.items()
+            if isinstance(tick, dict) and tick.get("pre_close") is None
+        ]
+        snapshot_symbols = list(dict.fromkeys(missing + need_pre_close))
+        if snapshot_symbols:
+            snapshots = await fetch_snapshot_ticks(snapshot_symbols)
+            for symbol in need_pre_close:
+                snapshot_tick = snapshots.get(symbol)
+                if snapshot_tick and snapshot_tick.get("pre_close") is not None:
+                    ticks[symbol]["pre_close"] = snapshot_tick["pre_close"]
+            ticks.update(
+                {symbol: snapshots[symbol] for symbol in missing if symbol in snapshots}
+            )
         quotes: dict[str, Quote] = {}
         indexed_ticks: dict[str, dict[str, Any]] = {}
         for symbol, tick in ticks.items():
@@ -1287,6 +1306,8 @@ class SimulationEngine:
         *,
         topk: int,
         is_build: bool,
+        is_refill: bool = False,
+        held_count: int = 0,
     ) -> int:
         """解析本轮实际使用的单轮订单上限；返回 0 表示不截断。
 
@@ -1296,8 +1317,11 @@ class SimulationEngine:
         （见 RebalanceCalculator._select_topk_dropout），持仓全部留在
         topk 内时不会补仓，策略目标仓位被默认值悄悄改写。
 
-        因此建仓轮把上限抬到 topk（用户显式设得更大则保留）；日常调仓
-        仍严格按配置截断，保留限流风控语义。
+        补仓轮（持仓数 < topk，例如被 -8% 止损逐日清掉一部分）同理：缺口
+        一次性补不回来，止损会继续跑赢补仓，账户最终只剩现金。因此建仓/补仓
+        轮把上限抬到「topk + 当前持仓数」（卖单同样占用单轮额度，见
+        _truncate_orders）；用户显式设得更大则保留。其余日常调仓仍严格按配置
+        截断，保留限流风控语义。
         """
         try:
             limit = int(max_orders or 0)
@@ -1305,13 +1329,22 @@ class SimulationEngine:
             limit = 0
         if limit <= 0:
             return 0
-        if is_build and topk > limit:
+        if not (is_build or is_refill):
+            return limit
+        # 卖单与买单共享同一额度：补仓轮要「卖出旧持仓 + 补满 topk」都能下发，
+        # 额度取 topk + 持仓数（建仓轮持仓为 0，退化为 topk）。
+        needed = max(1, int(topk or 0)) + max(0, int(held_count or 0))
+        if needed > limit:
             logger.info(
-                "SimulationEngine: 建仓轮单轮上限 %d → topk=%d（否则账户会永久少配）",
+                "SimulationEngine: %s单轮上限 %d → %d（topk=%d + 持仓=%d，"
+                "否则账户会永久少配）",
+                "建仓轮" if is_build else "补仓轮",
                 limit,
+                needed,
                 topk,
+                held_count,
             )
-            return topk
+            return needed
         return limit
 
     @staticmethod

@@ -76,7 +76,7 @@
 - 模型维度不再固定 48：后端按 `metadata.json` / `feature_schema.json` / `input_spec.tensor_shape` 动态解析期望维度（解析失败才回退 `INFERENCE_DEFAULT_FEATURE_DIM`）。
 - 维度门禁查询已适配 `market_data_daily` 多种字段形态：支持 `features(JSONB array)` 与 `feature_*` 列自动探测；若仅存在其中一种会自动降级，不再因缺少另一种列触发 SQL 异常阻断。
 - “覆盖数阈值”改为自适应：综合 `INFERENCE_MIN_READY_SYMBOLS`（绝对上限）、`INFERENCE_MIN_READY_RATIO`（比例阈值，默认 0.9）、`INFERENCE_MIN_READY_FLOOR`（最低下限，默认 100）计算。
-- 推理结果保留策略：`engine_signal_scores/engine_feature_runs` 的 `inference_script` 数据默认仅保留最近 30 天（可通过 `INFERENCE_PREDICTION_RETENTION_DAYS` 调整）。
+- 推理结果保留策略：`engine_signal_scores/engine_feature_runs/qm_research_candidate_snapshot` 默认保留最近 365 天（`INFERENCE_PREDICTION_RETENTION_DAYS` 可调）。清理按 `tenant_id + user_id + 信号生效日` 生效，不再区分 `model_version/feature_version`，并另有单日并存 run 上限与每日兜底清理任务（见 `backend/services/engine/inference/README.md`「数据保留与膨胀防线」）。
 - 新增管理员预测查询接口：
   - `GET /api/v1/admin/models/predictions`：按预测日/租户/用户/run_id 查询预测批次；
   - `GET /api/v1/admin/models/predictions/{run_id}`：查看批次内 symbol 分数明细。
@@ -184,6 +184,13 @@
   - 字段：`min_date/max_date/suggested_periods(train/val/test)`，用于前端训练页动态推荐默认时间窗，避免请求落在无数据区间；
   - 结果会按 `FEATURE_COVERAGE_CACHE_TTL_SEC`（默认 300 秒）做内存缓存，降低重复扫描开销。
 - 兼容策略：原 `admin` 命名空间训练路由继续保留，内部复用同一训练逻辑，避免历史调用中断。
+- 因子字典检索（2026-12-05）：
+  - `GET /api/v1/models/factor-dictionary`：已发布因子目录的分页视图，支持 `market` / `source_dataset` / `category` / `keyword` / `limit<=200` / `offset` / `include_categories` / `include_disabled`；
+  - 每条返回 `key`、中文名、分类、释义、公式、方向、是否默认勾选，过滤与计数下推到 SQL，避免一次拉全量目录打爆客户端上下文；
+  - 未发布目录时返回 `catalog_status=unpublished`（不是 404），供 MCP `qm_factor_dictionary` 回退 `/api/v1/alpha-agent/factor-categories`。
+- 训练归因增强（2026-12-05）：
+  - `GET /api/v1/models/{model_id}/shap-summary?include_dictionary=true` 为每条 SHAP 行附带 `feature_name` / `explanation` / `formula` / `direction`，来源同因子字典；模板兜底文案（含「具体计算口径」）不透出。默认 `false`，前端行为不变。
+  - MCP `qm_training_context` 对 feature catalog 增加 `market/category/keyword/limit/offset` 过滤分页，默认前 50 条，超限置 `meta.truncated` 并提示翻页。
 - 训练任务查询已收敛为严格隔离：按 `tenant_id + user_id + run_id` 过滤；同租户不同用户不可互查任务日志与结果。
 - `run-training` 请求契约新增并落盘字段：
   - `target_horizon_days`、`target_mode`

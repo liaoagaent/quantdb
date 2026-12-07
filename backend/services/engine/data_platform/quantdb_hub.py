@@ -37,7 +37,13 @@ from typing import Optional
 
 import pandas as pd
 
-from backend.shared.stock_pool.builtins import cn_index_names, cn_index_symbols
+from backend.shared.stock_pool.builtins import (
+    BUILTIN_POOLS,
+    cn_index_names,
+    cn_index_symbols,
+    get_builtin,
+)
+from backend.shared.stock_pool.constants import POOL_TYPE_SYSTEM_ETF
 
 logger = logging.getLogger(__name__)
 
@@ -269,6 +275,7 @@ class QuantDBDataHub:
             "qdb_features_daily": "6_ml_datasets/features_daily",
             "qdb_margin_trading": "2_base_sector/margin_trading",
             "qdb_l1_l2_factors": "6_ml_datasets/l1_l2_factors",
+            "qdb_etf_factors": "6_ml_datasets/etf_factors",
         }
         # l1_factors has mixed format (flat files + partitioned dirs); only read partitioned dirs
         l1_dir = dd / "6_ml_datasets" / "l1_factors"
@@ -298,6 +305,7 @@ class QuantDBDataHub:
         # 非分区 per-symbol parquet 视图（无 dt= Hive 分区）
         per_symbol_views = {
             "qdb_hsgt_north_daily": "2_base_sector/hsgt_north/daily_freq/*.parquet",
+            "qdb_etf_adjust_factors": "3_financial_data/etf_adjust_factors/*.parquet",
         }
         for view_name, parquet_rel in per_symbol_views.items():
             glob_path = dd / parquet_rel
@@ -342,6 +350,7 @@ class QuantDBDataHub:
         "qdb_l1_l2_factors": "6_ml_datasets/l1_l2_factors",
         "qdb_l1_factors": "6_ml_datasets/l1_factors",
         "qdb_alpha_library": "6_ml_datasets/alpha_library",
+        "qdb_etf_factors": "6_ml_datasets/etf_factors",
     }
 
     def _exact_conn(self):
@@ -1233,15 +1242,70 @@ class QuantDBDataHub:
 
     UNIVERSE_NAMES: dict[str, str] = dict(cn_index_names())
 
+    # ETF 池：成分来自 ETF 数据集（不走指数权重），见 fetch_etf_universe
+    ETF_UNIVERSE_CODES: frozenset[str] = frozenset(
+        p.code for p in BUILTIN_POOLS if p.pool_type == POOL_TYPE_SYSTEM_ETF
+    )
+
+    def fetch_etf_universe(self) -> pd.DataFrame:
+        """场内 ETF 全量清单（列：symbol, weight）。
+
+        来源优先级（全部本地读，零流量）：
+        1. ``6_ml_datasets/etf_factors`` 最新分区：与 ETF 训练因子表严格对齐；
+        2. ``4_bond_etf/etf_kline`` 最新分区：当前仍在交易的 ETF；
+        3. ``4_bond_etf/etf_pcf/etf_components.parquet`` 去重 EtfCode：离线兜底，
+           含已退市标的，仅在前两者都缺失时使用。
+        """
+        candidates = [
+            "6_ml_datasets/etf_factors",
+            "4_bond_etf/etf_kline",
+        ]
+        for rel in candidates:
+            dates = self._partition_dates(rel)
+            if not dates:
+                continue
+            latest = dates[-1]
+            cols = self.partition_columns(rel, latest)
+            symbol_col = next(
+                (c for c in ("symbol", "Symbol", "wind_code") if c in cols), None
+            )
+            if symbol_col is None:
+                continue
+            df = self._read_partitioned(rel, [latest], cols=symbol_col)
+            if df is None or df.empty or symbol_col not in df.columns:
+                continue
+            symbols = sorted(
+                {str(s).strip().upper() for s in df[symbol_col].dropna() if str(s).strip()}
+            )
+            if symbols:
+                logger.info("ETF 池成分来源 %s dt=%s: %d 只", rel, latest, len(symbols))
+                return pd.DataFrame({"symbol": symbols, "weight": 1.0})
+
+        # 兜底：ETF 申赎清单标的表
+        fp = self.data_dir / "4_bond_etf" / "etf_pcf" / "etf_components.parquet"
+        if fp.exists():
+            try:
+                comp = pd.read_parquet(fp, columns=["EtfCode"])
+                symbols = sorted({str(s).strip().upper() for s in comp["EtfCode"].dropna()})
+                if symbols:
+                    return pd.DataFrame({"symbol": symbols, "weight": 1.0})
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("ETF 申赎清单读取失败 %s: %s", fp, exc)
+        return pd.DataFrame()
+
     def fetch_universe_stocks(self, universe: str) -> pd.DataFrame:
-        """返回指定股票池的股票代码列表。
+        """返回指定股票池的股票/ETF 代码列表。
 
         Args:
-            universe: 股票池标识 (csi300, csi500, csi1000, sse50, gem, star, csi800, all_a)
+            universe: 股票池标识 (csi300, csi500, csi1000, sse50, gem, star, csi800,
+                all_a, etf_all)
 
         Returns:
             DataFrame with columns: [symbol, weight]，按 weight 降序排列。
         """
+        if universe in self.ETF_UNIVERSE_CODES:
+            return self.fetch_etf_universe()
+
         index_symbol = self.UNIVERSE_MAP.get(universe)
 
         if index_symbol is None and universe == "all_a":
@@ -1403,6 +1467,14 @@ class QuantDBDataHub:
                 "name": self.UNIVERSE_NAMES.get(universe_id, universe_id),
                 "index_symbol": index_symbol,
                 "count": count,
+            }
+        # ETF 池（不在 UNIVERSE_MAP 内：成分来自 ETF 数据集，不走指数权重）
+        for code in sorted(self.ETF_UNIVERSE_CODES):
+            builtin = get_builtin(code)
+            universes[code] = {
+                "name": builtin.name if builtin else code,
+                "index_symbol": None,
+                "count": len(self.fetch_etf_universe()),
             }
         # all_a 的股票数
         stock_list = self.fetch_stock_list()
