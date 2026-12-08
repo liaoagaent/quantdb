@@ -74,6 +74,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
    * @param {string} url - 外部链接
    */
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
+  /**
+   * 清除指定 origin 的浏览器存储（QuantBot 嵌入 QwenPaw 前清理残留的"仅入队"标签页身份）
+   * @param {string} url - 目标页面 URL（仅使用其 origin）
+   */
+  clearQwenPawStorage: (url: string) => ipcRenderer.invoke('qwenpaw:clear-storage', url),
 
   /**
    * 监听菜单导出事件
