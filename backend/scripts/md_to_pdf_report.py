@@ -556,6 +556,19 @@ def build_flat_story(content: str, styles: dict) -> list:
     return story
 
 
+def render_markdown_pdf(content: str) -> bytes:
+    """将 Markdown 文本直接渲染为 PDF 字节流（复用 main 的完整排版与封面页码引擎）。"""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="qm_md_pdf_") as tmpdir:
+        tmp = Path(tmpdir)
+        md_file = tmp / "report.md"
+        pdf_file = tmp / "report.pdf"
+        md_file.write_text(content, encoding="utf-8")
+        main(str(md_file), str(pdf_file))
+        return pdf_file.read_bytes()
+
+
 def main(md_path: str, pdf_path: str) -> None:
     content = Path(md_path).read_text(encoding="utf-8")
     title, meta_lines = extract_cover_meta(content)

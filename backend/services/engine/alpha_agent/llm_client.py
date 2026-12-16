@@ -116,7 +116,7 @@ def resolve_llm_config() -> LLMConfig | None:
         # Anthropic 兼容端点（.../anthropic）：chat() 会再拼 /v1/messages，不能再补 /v1
         if "/anthropic" in base:
             return LLMConfig(api_key=deepseek_key, base_url=base, model=model, protocol="anthropic", headers=env_extra_headers())
-        if not base.endswith("/v1"):
+        if not re.search(r"/v\d+$", base):
             base += "/v1"
         return LLMConfig(api_key=deepseek_key, base_url=base, model=model, protocol="openai", headers=env_extra_headers())
 
@@ -147,24 +147,107 @@ def resolve_llm_config() -> LLMConfig | None:
     return LLMConfig(api_key=key, base_url=base, model=model, protocol=protocol, headers=env_extra_headers())
 
 
-async def _post_chat(
-    cfg: LLMConfig,
+async def fetch_profile_llm_config(
+    user_id: str, tenant_id: str = "default"
+) -> LLMConfig | None:
+    """读取用户个人中心「AI 服务配置」（user_profiles 的 api_key/llm_base_url/llm_model）。
+
+    全系统（AI-IDE / AlphaAgent 等）共用此函数读取用户级 LLM 配置。无有效配置返回 None。
+    """
+    uid = (user_id or "").strip()
+    if not uid:
+        return None
+
+    try:
+        from backend.shared.auth import get_internal_call_secret
+
+        gateway = os.getenv("INTERNAL_API_GATEWAY_URL") or "http://127.0.0.1:8000"
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(
+                f"{gateway}/api/v1/profiles/{uid}",
+                headers={
+                    "X-Internal-Call": get_internal_call_secret(),
+                    "X-User-Id": uid,
+                    "X-Tenant-Id": tenant_id or "default",
+                },
+            )
+        if resp.status_code != 200:
+            logger.warning(
+                "[llm] fetch profile %s llm config failed: http %s",
+                uid,
+                resp.status_code,
+            )
+            return None
+        data = resp.json().get("data", {})
+        key = (data.get("api_key") or "").strip()
+        if not key or _is_placeholder(key):
+            return None
+        base = (data.get("llm_base_url") or "").strip()
+        model = (data.get("llm_model") or "").strip()
+        # 以用户设置为准：base/model 缺失视为未配置，回退 env 兜底
+        if not base or not model:
+            return None
+        base = base.rstrip("/")
+        # DeepSeek 等 Anthropic 兼容端点（.../anthropic）走 Anthropic 协议
+        protocol = (
+            "anthropic"
+            if "/anthropic" in base or model.lower().startswith("astron")
+            else "openai"
+        )
+        # OpenAI 兼容端点：未带版本段（如 /v1、/v4）时补 /v1，已带版本段则原样保留
+        if protocol == "openai" and not re.search(r"/v\d+$", base):
+            base += "/v1"
+        headers = parse_extra_headers(data.get("llm_extra_headers"))
+        return LLMConfig(
+            api_key=key,
+            base_url=base,
+            model=model,
+            protocol=protocol,
+            headers=headers,
+        )
+    except Exception:
+        logger.exception("[llm] fetch profile llm config failed for user %s", uid)
+        return None
+
+
+async def resolve_effective_llm_config(
+    user_id: str | None = None,
+    tenant_id: str = "default",
+) -> tuple[LLMConfig | None, str]:
+    """统一 LLM 配置解析入口：个人中心「AI 服务配置」优先，环境变量仅作兜底。
+
+    Returns:
+        (LLMConfig | None, source) 其中 source 为 "user_profile" | "env" | "none"
+    """
+    if user_id:
+        cfg = await fetch_profile_llm_config(user_id, tenant_id)
+        if cfg is not None:
+            return cfg, "user_profile"
+    cfg = resolve_llm_config()
+    if cfg is not None:
+        return cfg, "env"
+    return None, "none"
+
+
+async def chat_with_meta(
     messages: list[dict[str, str]],
     *,
-    max_tokens: int,
-    temperature: float,
-    timeout: float,
+    max_tokens: int = 500,
+    temperature: float = 0.3,
+    timeout: float = 30,
+    config: LLMConfig | None = None,
     extra_body: dict | None = None,
-) -> dict:
-    """一次原始调用，返回服务端 JSON（两种协议统一）。
+) -> tuple[str, dict]:
+    """调用 LLM 返回 (纯文本, 元信息)，元信息含 finish_reason / has_reasoning / usage。"""
+    cfg = config or resolve_llm_config()
+    if cfg is None:
+        raise RuntimeError(
+            "未配置可用的 LLM API Key（DEEPSEEK_API_KEY / AI_IDE_LLM_API_KEY / OPENAI_API_KEY 均为空或占位符）"
+        )
 
-    ``extra_body`` 原样 merge 进请求体：``doc_organize`` 用它传
-    ``{"thinking": {"type": "disabled"}}`` 关掉推理模型的思考——受约束的 JSON
-    抽取不需要思考，只会烧预算和延迟。严格网关不认这个字段会返回 400，
-    由调用方捕获后去掉重试。
-    """
     async with httpx.AsyncClient(timeout=timeout) as client:
         if cfg.protocol == "anthropic":
+            # Anthropic messages 格式：system 拆出，其余 role 仅 user/assistant
             sys_msgs = [m["content"] for m in messages if m["role"] == "system"]
             conv = [m for m in messages if m["role"] != "system"]
             payload: dict = {
@@ -174,8 +257,10 @@ async def _post_chat(
             }
             if sys_msgs:
                 payload["system"] = "\n\n".join(sys_msgs)
-            if extra_body:
-                payload.update(extra_body)
+            if isinstance(extra_body, dict):
+                for k, v in extra_body.items():
+                    if k not in payload:
+                        payload[k] = v
             resp = await client.post(
                 f"{cfg.base_url.rstrip('/')}/v1/messages",
                 headers={
@@ -194,8 +279,10 @@ async def _post_chat(
                 "max_tokens": max_tokens,
                 "temperature": temperature,
             }
-            if extra_body:
-                payload.update(extra_body)
+            if isinstance(extra_body, dict):
+                for k, v in extra_body.items():
+                    if k not in payload:
+                        payload[k] = v
             resp = await client.post(
                 openai_chat_url(cfg.base_url),
                 headers={
@@ -207,13 +294,32 @@ async def _post_chat(
             )
 
         resp.raise_for_status()
-        return resp.json()
-
-
-def _text_of(cfg: LLMConfig, data: dict) -> str:
-    if cfg.protocol == "anthropic":
-        return "".join(b.get("text", "") for b in data.get("content", []))
-    return data["choices"][0]["message"]["content"]
+        data = resp.json()
+        if cfg.protocol == "anthropic":
+            blocks = data.get("content", []) or []
+            text_out = "".join(
+                b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type", "text") == "text"
+            )
+            has_reasoning = any(
+                isinstance(b, dict) and b.get("type") in {"thinking", "reasoning"}
+                for b in blocks
+            )
+            stop_reason = data.get("stop_reason")
+            finish_reason = "length" if stop_reason == "max_tokens" else stop_reason
+            return text_out, {
+                "finish_reason": finish_reason,
+                "has_reasoning": has_reasoning,
+                "usage": data.get("usage") or {},
+            }
+        choice = (data.get("choices") or [{}])[0] or {}
+        message = choice.get("message") or {}
+        text_out = message.get("content") or ""
+        has_reasoning = bool(message.get("reasoning_content") or message.get("reasoning"))
+        return text_out, {
+            "finish_reason": choice.get("finish_reason"),
+            "has_reasoning": has_reasoning,
+            "usage": data.get("usage") or {},
+        }
 
 
 async def chat(
@@ -229,61 +335,12 @@ async def chat(
 
     config 不传时从环境变量解析；调用方可显式传入（如用户 Profile 中的 Key）。
     """
-    cfg = config or resolve_llm_config()
-    if cfg is None:
-        raise RuntimeError("未配置可用的 LLM API Key（DEEPSEEK_API_KEY / AI_IDE_LLM_API_KEY / OPENAI_API_KEY 均为空或占位符）")
-
-    data = await _post_chat(
-        cfg,
+    text_out, _ = await chat_with_meta(
         messages,
         max_tokens=max_tokens,
         temperature=temperature,
         timeout=timeout,
+        config=config,
         extra_body=extra_body,
     )
-    return _text_of(cfg, data)
-
-
-async def chat_with_meta(
-    messages: list[dict[str, str]],
-    *,
-    max_tokens: int = 500,
-    temperature: float = 0.3,
-    timeout: float = 30,
-    config: LLMConfig | None = None,
-    extra_body: dict | None = None,
-) -> tuple[str, dict]:
-    """同 ``chat``，但额外返回终止原因。
-
-    ``doc_organize`` 依赖 ``finish_reason=="length"`` 判定输出被截断（截断的
-    JSON 不能当成功结果用），``has_reasoning`` 用于识别思考型模型的空正文。
-    """
-    cfg = config or resolve_llm_config()
-    if cfg is None:
-        raise RuntimeError("未配置可用的 LLM API Key（DEEPSEEK_API_KEY / AI_IDE_LLM_API_KEY / OPENAI_API_KEY 均为空或占位符）")
-
-    data = await _post_chat(
-        cfg,
-        messages,
-        max_tokens=max_tokens,
-        temperature=temperature,
-        timeout=timeout,
-        extra_body=extra_body,
-    )
-    if cfg.protocol == "anthropic":
-        blocks = data.get("content", []) or []
-        has_reasoning = any(
-            isinstance(b, dict) and b.get("type") in {"thinking", "redacted_thinking"}
-            for b in blocks
-        )
-        finish = data.get("stop_reason")
-    else:
-        choice = (data.get("choices") or [{}])[0]
-        message = choice.get("message") or {}
-        has_reasoning = bool(message.get("reasoning_content"))
-        finish = choice.get("finish_reason")
-    return _text_of(cfg, data), {
-        "finish_reason": finish,
-        "has_reasoning": has_reasoning,
-        "model": cfg.model,
-    }
+    return text_out

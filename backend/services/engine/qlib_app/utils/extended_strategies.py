@@ -10,7 +10,9 @@ import pandas as pd
 from qlib.backtest.decision import Order, OrderDir, TradeDecisionWO
 
 # Import base strategies
-from qlib.contrib.strategy.signal_strategy import TopkDropoutStrategy, WeightStrategyBase
+from qlib.contrib.strategy.signal_strategy import WeightStrategyBase
+
+from backend.services.engine.qlib_app.utils.topk_rotation import RankedTopkStrategy
 
 # 引入数据接口
 from backend.services.engine.qlib_app.utils.qlib_utils import D
@@ -49,31 +51,29 @@ def _qlib_benchmark(benchmark: Any) -> str:
 # instruments/margin.txt 格式：STOCK_ID\tSTART_DATE\tEND_DATE
 # 例：SH600000\t2010-03-31\t2025-12-31
 
-_MARGIN_POOL_CACHE: dict[str, list[tuple[pd.Timestamp, pd.Timestamp]]] | None = None
+_MARGIN_POOL_CACHE: dict[str, dict[str, list[tuple[pd.Timestamp, pd.Timestamp]]]] = {}
 
 
-def _find_margin_txt() -> str | None:
-    """在多个候选路径中寻找 margin.txt，返回首个存在的绝对路径。"""
-    candidates: list[str] = []
+def _resolve_instruments_dir() -> list[str]:
+    """按优先级返回可能包含 instruments/*.txt 的目录列表。"""
+    dirs: list[str] = []
 
-    # 1. Qlib provider_uri（运行时已知最精确）
+    try:
+        from backend.shared.qlib_paths import resolve_qlib_instruments_path
+        inst_dir = os.path.dirname(str(resolve_qlib_instruments_path()))
+        if inst_dir:
+            dirs.append(inst_dir)
+    except Exception:
+        pass
+
     try:
         from qlib.config import C
         uri = C.get("provider_uri", None)
         if uri:
-            candidates.append(os.path.join(str(uri), "instruments", "margin.txt"))
+            dirs.append(os.path.join(str(uri), "instruments"))
     except Exception:
         pass
 
-    # 2. 通过 qlib_paths 统一解析（优先 QuantDB 缓存）
-    try:
-        from backend.shared.qlib_paths import resolve_qlib_instruments_path
-        margin_path = str(resolve_qlib_instruments_path()).replace("all.txt", "margin.txt")
-        candidates.insert(0, margin_path)
-    except Exception:
-        pass
-
-    # 3. 常见相对于项目根目录的路径（兼容回退）
     try:
         curr = os.path.abspath(__file__)
         for _ in range(10):
@@ -81,38 +81,82 @@ def _find_margin_txt() -> str | None:
             if parent == curr:
                 break
             curr = parent
-            marker = os.path.join(curr, "db", "qlib_data", "instruments", "margin.txt")
-            if os.path.exists(marker):
-                candidates.insert(0, marker)
+            marker_dir = os.path.join(curr, "db", "qlib_data", "instruments")
+            if os.path.isdir(marker_dir):
+                dirs.append(marker_dir)
                 break
     except Exception:
         pass
 
-    # 3. 环境变量覆盖
+    # 去重保序
+    seen: set[str] = set()
+    unique: list[str] = []
+    for d in dirs:
+        if d and d not in seen:
+            seen.add(d)
+            unique.append(d)
+    return unique
+
+
+def _find_margin_txt(pool_name: str | None = None) -> tuple[str | None, str]:
+    """寻找两融标的池文件，返回 (path, source_label)。
+
+    优先级：
+    1. 显式指定的 pool_name（如 csi300/csi500/csi800/csi1000 或文件路径）
+    2. 环境变量 QLIB_MARGIN_TXT
+    3. instruments/margin.txt
+    4. 缺失 margin.txt 时自动回退到 instruments/csi800.txt（沪深300+中证500，高流动性两融近似池），
+       避免静默放行全市场 ST/微盘垃圾股导致空头收益严重虚高。
+    """
+    inst_dirs = _resolve_instruments_dir()
+
+    if pool_name:
+        clean = str(pool_name).strip()
+        if clean.lower() in {"none", "off", "all", "unrestricted"}:
+            return None, "unrestricted"
+        if os.path.exists(clean):
+            return clean, f"custom:{clean}"
+        fname = clean if clean.endswith(".txt") else f"{clean}.txt"
+        for d in inst_dirs:
+            candidate = os.path.join(d, fname)
+            if os.path.exists(candidate):
+                return candidate, f"pool:{fname}"
+
     env_path = os.environ.get("QLIB_MARGIN_TXT")
-    if env_path:
-        candidates.insert(0, env_path)
+    if env_path and os.path.exists(env_path):
+        return env_path, "env:QLIB_MARGIN_TXT"
 
-    for path in candidates:
-        if path and os.path.exists(path):
-            return path
-    return None
+    for d in inst_dirs:
+        p = os.path.join(d, "margin.txt")
+        if os.path.exists(p):
+            return p, "margin.txt"
+
+    # 回退到 csi800.txt（沪深300+中证500），再退到 csi300.txt
+    for fallback_name in ("csi800.txt", "csi300.txt"):
+        for d in inst_dirs:
+            p = os.path.join(d, fallback_name)
+            if os.path.exists(p):
+                return p, f"fallback:{fallback_name}"
+
+    return None, "missing"
 
 
-def _load_margin_pool() -> dict[str, list[tuple[pd.Timestamp, pd.Timestamp]]]:
-    """加载两融标的池，返回 {stock_id: [(start, end), ...]} 映射。"""
-    global _MARGIN_POOL_CACHE
-    if _MARGIN_POOL_CACHE is not None:
-        return _MARGIN_POOL_CACHE
+def _load_margin_pool(pool_name: str | None = None) -> dict[str, list[tuple[pd.Timestamp, pd.Timestamp]]]:
+    """加载两融标的池，返回 {stock_id_lower: [(start, end), ...]} 映射（统一小写防大小写失配）。"""
+    cache_key = str(pool_name or "__default__").strip().lower()
+    if cache_key in _MARGIN_POOL_CACHE:
+        return _MARGIN_POOL_CACHE[cache_key]
 
-    path = _find_margin_txt()
+    path, source_label = _find_margin_txt(pool_name)
     if not path:
         StructuredTaskLogger(logger, "margin-pool").warning(
             "margin_pool_missing",
-            "未找到 instruments/margin.txt，空头侧将不受两融标的池约束",
+            "未找到两融标的池或回退指数池文件，空头侧将不受两融标的池约束",
+            source=source_label,
+            pool_name=pool_name,
         )
-        _MARGIN_POOL_CACHE = {}
-        return _MARGIN_POOL_CACHE
+        _MARGIN_POOL_CACHE[cache_key] = {}
+        return _MARGIN_POOL_CACHE[cache_key]
 
     pool: dict[str, list[tuple[pd.Timestamp, pd.Timestamp]]] = {}
     try:
@@ -121,32 +165,41 @@ def _load_margin_pool() -> dict[str, list[tuple[pd.Timestamp, pd.Timestamp]]]:
                 parts = line.strip().split("\t")
                 if len(parts) < 3:
                     continue
-                sid, start_str, end_str = parts[0].strip(), parts[1].strip(), parts[2].strip()
+                sid, start_str, end_str = parts[0].strip().lower(), parts[1].strip(), parts[2].strip()
                 try:
                     start = pd.Timestamp(start_str)
                     end = pd.Timestamp(end_str)
                     pool.setdefault(sid, []).append((start, end))
                 except Exception:
                     continue
-        StructuredTaskLogger(logger, "margin-pool").info(
-            "margin_pool_loaded", "已加载两融标的池", stock_count=len(pool), path=path
+        log_fn = (
+            StructuredTaskLogger(logger, "margin-pool").warning
+            if source_label.startswith("fallback:")
+            else StructuredTaskLogger(logger, "margin-pool").info
+        )
+        log_fn(
+            "margin_pool_loaded",
+            "已加载两融标的池" if not source_label.startswith("fallback:") else "未找到 margin.txt，空头侧回退至高流动性指数池（避免裸空 ST/微盘股）",
+            stock_count=len(pool),
+            source=source_label,
+            path=path,
         )
     except Exception as e:
-        StructuredTaskLogger(logger, "margin-pool").error("margin_pool_load_failed", "加载 margin.txt 失败", error=e)
+        StructuredTaskLogger(logger, "margin-pool").error("margin_pool_load_failed", "加载两融标的池失败", error=e)
         pool = {}
 
-    _MARGIN_POOL_CACHE = pool
-    return _MARGIN_POOL_CACHE
+    _MARGIN_POOL_CACHE[cache_key] = pool
+    return _MARGIN_POOL_CACHE[cache_key]
 
 
-def get_margin_eligible_set(trade_date: pd.Timestamp) -> set[str] | None:
+def get_margin_eligible_set(trade_date: pd.Timestamp, pool_name: str | None = None) -> set[str] | None:
     """
-    返回指定日期可融券的股票集合。
-    若 margin.txt 未找到则返回 None（不过滤）。
+    返回指定日期可融券的股票集合（全部小写 qlib 代码）。
+    若显式关闭（pool_name='unrestricted'）或所有池文件均不可用则返回 None。
     """
-    pool = _load_margin_pool()
+    pool = _load_margin_pool(pool_name)
     if not pool:
-        return None  # 无法加载时放行，避免阻断回测
+        return None
 
     eligible: set[str] = set()
     for sid, intervals in pool.items():
@@ -157,7 +210,7 @@ def get_margin_eligible_set(trade_date: pd.Timestamp) -> set[str] | None:
     return eligible
 
 
-class RedisTopkStrategy(DynamicRiskMixin, TopkDropoutStrategy, RedisLoggerMixin):
+class RedisTopkStrategy(DynamicRiskMixin, RankedTopkStrategy, RedisLoggerMixin):
     """
     Simple TopK Strategy
     """
@@ -440,6 +493,8 @@ class RedisLongShortTopkStrategy(DynamicRiskMixin, WeightStrategyBase, RedisLogg
         max_weight=1.0,
         long_exposure=1.0,
         short_exposure=1.0,
+        max_short_exposure=None,
+        margin_stock_pool=None,
         **kwargs,
     ):
         self.topk = int(topk) if topk is not None else 50
@@ -448,6 +503,10 @@ class RedisLongShortTopkStrategy(DynamicRiskMixin, WeightStrategyBase, RedisLogg
         self.max_weight = float(max_weight) if max_weight is not None else 1.0
         self.long_exposure = float(long_exposure) if long_exposure is not None else 1.0
         self.short_exposure = float(short_exposure) if short_exposure is not None else 1.0
+        self.max_short_exposure = (
+            float(max_short_exposure) if max_short_exposure is not None else None
+        )
+        self.margin_stock_pool = margin_stock_pool
         self.rebalance_days = int(kwargs.pop("rebalance_days", 1))
 
         self.init_redis(kwargs)
@@ -482,20 +541,24 @@ class RedisLongShortTopkStrategy(DynamicRiskMixin, WeightStrategyBase, RedisLogg
         t_end: Any,
         direction: int,
         side_label: str,
+        limit: int | None = None,
     ) -> pd.Series:
-        if exchange is None or score is None or score.empty or t_start is None:
+        """过滤停牌/涨跌停/非两融标的；传入已排序候选与 limit 时自动补位至满额后提前停止。"""
+        if score is None or score.empty:
             return score
+        if limit is not None and limit <= 0:
+            return pd.Series(dtype=float)
 
         filtered_index = []
         skipped_trade = 0
         skipped_margin = 0
 
-        # 空头侧额外加载两融标的池（仅在 SELL 方向触发一次）
+        # 空头侧先加载两融标的池（仅在 SELL 方向触发一次）
         margin_set: set[str] | None = None
-        if direction == Order.SELL:
+        if direction == Order.SELL and t_start is not None:
             try:
                 trade_date = pd.Timestamp(t_start)
-                margin_set = get_margin_eligible_set(trade_date)
+                margin_set = get_margin_eligible_set(trade_date, pool_name=self.margin_stock_pool)
             except Exception as e:
                 StructuredTaskLogger(
                     logger,
@@ -504,22 +567,25 @@ class RedisLongShortTopkStrategy(DynamicRiskMixin, WeightStrategyBase, RedisLogg
                 ).warning("margin_pool_error", "获取两融标的池异常，空头侧不受限", error=e)
 
         for sid in score.index:
-            try:
-                if exchange.check_stock_suspended(sid, t_start, t_end):
-                    skipped_trade += 1
-                    continue
-                if exchange.check_stock_limit(sid, t_start, t_end, direction=direction):
-                    skipped_trade += 1
-                    continue
-            except Exception:
-                pass
-
-            # 空头侧：必须是当日可融券标的
-            if direction == Order.SELL and margin_set is not None and sid not in margin_set:
+            # 空头侧：必须是当日可融券标的（先做 O(1) 集合过滤，减少交易所查询）
+            if direction == Order.SELL and margin_set is not None and str(sid).lower() not in margin_set:
                 skipped_margin += 1
                 continue
 
+            if exchange is not None and t_start is not None:
+                try:
+                    if exchange.check_stock_suspended(sid, t_start, t_end):
+                        skipped_trade += 1
+                        continue
+                    if exchange.check_stock_limit(sid, t_start, t_end, direction=direction):
+                        skipped_trade += 1
+                        continue
+                except Exception:
+                    pass
+
             filtered_index.append(sid)
+            if limit is not None and len(filtered_index) >= limit:
+                break
 
         if skipped_trade:
             StructuredTaskLogger(
@@ -613,66 +679,50 @@ class RedisLongShortTopkStrategy(DynamicRiskMixin, WeightStrategyBase, RedisLogg
             score = score[~score.index.duplicated(keep="first")]
 
         threshold = abs(float(self.min_score or 0.0))
-        long_scores = score[score > threshold]
-        short_scores = score[score < -threshold]
-
-        if self.topk > 0 and len(long_scores) > self.topk:
-            long_scores = long_scores.nlargest(self.topk)
-        if self.short_topk > 0 and len(short_scores) > self.short_topk:
-            short_scores = short_scores.nsmallest(self.short_topk)
-        elif self.short_topk <= 0:
-            short_scores = pd.Series(dtype=float)
+        long_candidates = score[score > threshold].sort_values(ascending=False)
+        short_candidates = (
+            score[score < -threshold].sort_values(ascending=True)
+            if self.short_topk > 0
+            else pd.Series(dtype=float)
+        )
 
         exchange = trade_exchange or getattr(self, "trade_exchange", None)
         t_start = kwargs.get("trade_start_time") or kwargs.get("t_start")
         t_end = kwargs.get("trade_end_time") or kwargs.get("t_end") or t_start
-        long_scores = self._filter_tradeable_scores(long_scores, exchange, t_start, t_end, Order.BUY, "多头")
-        short_scores = self._filter_tradeable_scores(short_scores, exchange, t_start, t_end, Order.SELL, "空头")
 
-        # --- 融资融券动态授信额度 ---
-        # 1. 获取当前净值
-        current_equity = None
-        try:
-            tp = getattr(self, "trade_position", None)
-            if tp is not None:
-                pos_obj = tp.get_current_position() if hasattr(tp, "get_current_position") else tp
-                val = float(pos_obj.calculate_value())
-                if val > 0:
-                    current_equity = val
-        except Exception:
-            pass
+        # 先按可交易性（停牌/涨跌停）和两融标的池过滤，再补位取满 topk / short_topk
+        long_scores = self._filter_tradeable_scores(
+            long_candidates,
+            exchange,
+            t_start,
+            t_end,
+            Order.BUY,
+            "多头",
+            limit=self.topk if self.topk > 0 else None,
+        )
+        short_scores = self._filter_tradeable_scores(
+            short_candidates,
+            exchange,
+            t_start,
+            t_end,
+            Order.SELL,
+            "空头",
+            limit=self.short_topk if self.short_topk > 0 else 0,
+        )
 
-        # 记录初始本金（首次调用时）
-        if current_equity is not None:
-            if not hasattr(self, "_initial_capital") or self._initial_capital is None:
-                self._initial_capital = current_equity
+        # --- 多空敞口与总杠杆约束 ---
+        # Qlib 下单层已按实时净值 current.calculate_value() 换算股数，
+        # 这里不再用 current_equity / initial_capital 做二次缩放，避免亏损时单边砍空头破坏市场中性。
+        actual_long_exposure = max(0.0, float(self.long_exposure))
+        actual_short_exposure = max(0.0, float(self.short_exposure))
+        if self.max_short_exposure is not None:
+            actual_short_exposure = min(actual_short_exposure, max(0.0, float(self.max_short_exposure)))
 
-        # 2. 动态授信比率：额度 = 权益余额的 100%（1:1 配资）
-        #    ratio = current_equity / initial_capital，随盈亏等比调整：
-        #      - 盈利时 ratio > 1.0 → 信用额度随盈利增加
-        #      - 亏损时 ratio < 1.0 → 信用额度随亏损收缩，避免过度杠杆
-        _ic = getattr(self, "_initial_capital", None)
-        if current_equity and _ic and _ic > 0:
-            ratio = current_equity / _ic
-        else:
-            ratio = 1.0
-
-        # 3. 动态约束各侧敞口
-        req_long = self.long_exposure
-        req_short = self.short_exposure
-
-        # 融券做空占用信用额度，不超过当前授信上限
-        actual_short_exposure = min(req_short, ratio)
-        # 剩余信用额度可用于融资加多
-        rem_ratio = max(0.0, ratio - actual_short_exposure)
-        # 融资做多上限 = 自有本金(1.0) + 剩余信用额度
-        max_long_exposure = 1.0 + rem_ratio
-        actual_long_exposure = min(req_long, max_long_exposure)
-
-        # 4. 全局杠杆保护
-        max_total_leverage = getattr(self, "max_leverage", 5.0)
-        if actual_long_exposure + actual_short_exposure > max_total_leverage:
-            scale = max_total_leverage / (actual_long_exposure + actual_short_exposure)
+        # 全局总杠杆约束：多空两侧等比缩放，严格保持多空敞口比例不变
+        max_total_leverage = float(getattr(self, "max_leverage", 2.0) or 2.0)
+        total_exposure = actual_long_exposure + actual_short_exposure
+        if max_total_leverage > 0 and total_exposure > max_total_leverage:
+            scale = max_total_leverage / total_exposure
             actual_long_exposure *= scale
             actual_short_exposure *= scale
 
@@ -682,12 +732,12 @@ class RedisLongShortTopkStrategy(DynamicRiskMixin, WeightStrategyBase, RedisLogg
             {"backtest_id": getattr(self, "backtest_id", None)},
         ).info(
             "exposure",
-            "动态授信额度计算完成",
-            equity=current_equity or 0,
-            initial_capital=_ic or 0,
-            ratio=f"{ratio:.2f}",
+            "多空敞口计算完成",
+            long_count=len(long_scores),
+            short_count=len(short_scores),
             long_exposure=f"{actual_long_exposure:.2f}",
             short_exposure=f"{actual_short_exposure:.2f}",
+            max_leverage=f"{max_total_leverage:.2f}",
         )
 
         # 5. 多空股票池重叠去重：同一标的不得同时出现在两侧
@@ -746,7 +796,7 @@ class RedisLongShortTopkStrategy(DynamicRiskMixin, WeightStrategyBase, RedisLogg
         self.log_executed_trades(execute_result)
 
 
-class RedisSectorRotationStrategy(DynamicRiskMixin, TopkDropoutStrategy, RedisLoggerMixin):
+class RedisSectorRotationStrategy(DynamicRiskMixin, RankedTopkStrategy, RedisLoggerMixin):
     """
     行业轮动策略 (Sector Rotation)
     逻辑：
@@ -806,30 +856,7 @@ class RedisSectorRotationStrategy(DynamicRiskMixin, TopkDropoutStrategy, RedisLo
             ).info("account_stop_loss", "Account stop-loss triggered. Liquidating.")
             return self._liquidate_all()
 
-        # 获取父类计算出的原始信号（通常是模型预测分）
-        # TopkDropoutStrategy 不直接暴露 score，它是在 generate_trade_decision 内部获取 signal 的。
-        # 因此我们需要 Hook 这里的逻辑，或者在获取 signal 后进行过滤。
-        # 但 Qlib 的 TopkDropoutStrategy 逻辑比较紧凑，重写 generate_trade_decision 比较复杂。
-        # 替代方案：我们可以重写 `get_candidate_inf` 或者在 `super().generate_trade_decision` 之后修改结果。
-        # 但修改结果（Order 列表）很难，因为我们要修改的是"选股范围"。
-
-        # 最佳切入点是 `get_pred_score` 如果父类有的话，或者利用 Python 的动态特性临时修改 signal。
-        # 这里我们选择重写核心逻辑的一个简化版本：在每一步开始前，动态修改 self.signal (如果它是 dataframe)。
-        # 但 self.signal 可能是 Dataset 对象，很难修改。
-
-        # 妥协方案：完全重写 generate_trade_decision 中涉及信号获取的部分逻辑太重。
-        # 我们采用 "后处理" 模式：
-        # 1. 让父类生成 TopK 决策 (假设 topk 设置得稍大一点，比如 2*topk)。
-        # 2. 我们检查这些决策涉及的股票，剔除不在强势行业的。
-        # 3. 如果剔除后数量不足，这可能会导致仓位不足。
-
-        # 更稳健的方案：在这一步动态计算行业动量，并生成一个 Mask。
-        # 但由于无法轻易注入 Mask 到父类逻辑，我们这里实现一个简化的"动量因子加成"逻辑是不太行的。
-
-        # 最终决定：我们不复用 TopkDropoutStrategy 的决策逻辑，而是自己实现一个简单的 SectorFilter 逻辑，
-        # 然后手动构造 TradeDecision。这实际上把 TopkDropout 退化为了 SectorStrategy。
-
-        return self._safe_generate_trade_decision(execute_result)
+        return super().generate_trade_decision(execute_result)
 
     def _get_sector_momentum(self, trade_date) -> list[str]:
         """计算强势行业列表"""
@@ -853,7 +880,7 @@ class RedisSectorRotationStrategy(DynamicRiskMixin, TopkDropoutStrategy, RedisLo
             return None
 
 
-class RedisStopLossStrategy(DynamicRiskMixin, TopkDropoutStrategy, RedisLoggerMixin):
+class RedisStopLossStrategy(DynamicRiskMixin, RankedTopkStrategy, RedisLoggerMixin):
     """
     止损止盈策略 (Stop Loss / Take Profit)
     逻辑：
@@ -868,6 +895,7 @@ class RedisStopLossStrategy(DynamicRiskMixin, TopkDropoutStrategy, RedisLoggerMi
     def __init__(self, *args, **kwargs):
         self.init_redis(kwargs)
         self.init_dynamic_risk(kwargs)
+        self.rebalance_days = int(kwargs.pop("rebalance_days", 1))
         self.stop_loss = float(kwargs.pop("stop_loss", -0.08))
         self.take_profit = float(kwargs.pop("take_profit", 0.15))
         self.holding_cost = {}
@@ -1005,8 +1033,12 @@ class RedisStopLossStrategy(DynamicRiskMixin, TopkDropoutStrategy, RedisLoggerMi
                     {"backtest_id": getattr(self, "backtest_id", None)},
                 ).warning("check_failed", "StopLoss check failed", error=e)
 
-        # 3. 生成常规决策
-        decision = super().generate_trade_decision(execute_result)
+        # 3. 选股只在调仓日执行，前面的止损止盈仍逐日检查。
+        decision = (
+            super().generate_trade_decision(execute_result)
+            if self._should_rebalance(self.rebalance_days)
+            else TradeDecisionWO([], self)
+        )
 
         # 4. 注入强制卖出单
         if force_sell_stocks:
@@ -1057,7 +1089,7 @@ class RedisStopLossStrategy(DynamicRiskMixin, TopkDropoutStrategy, RedisLoggerMi
 
             # 替换决策列表
             # TradeDecisionWO 只需要 list[Order]
-            decision = TradeDecisionWO(new_orders, decision.strategy)
+            decision = TradeDecisionWO(new_orders, self)
 
         return decision
 

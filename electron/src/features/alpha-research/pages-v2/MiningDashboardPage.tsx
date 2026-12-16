@@ -1,5 +1,5 @@
 import React from 'react';
-import { Square } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Square } from 'lucide-react';
 import { ProgressSidebar } from '../components-v2/ProgressSidebar';
 import { LiveCharts } from '../components-v2/LiveCharts';
 import { FactorList } from '../components-v2/FactorList';
@@ -46,8 +46,8 @@ export const MiningDashboardPage: React.FC<MiningDashboardPageProps> = ({ onNavi
       <div className="mb-4 flex items-center justify-center gap-3 rounded-2xl border border-border/60 bg-white/80 backdrop-blur-xl px-4 py-3 shadow-xs text-center">
         {task.status === 'running' || task.status === 'stopping' ? (
           <span className="relative flex h-2.5 w-2.5 shrink-0">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-500" />
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-indigo-500" />
           </span>
         ) : (
           <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${task.status === 'queued' ? 'bg-amber-500' : task.status === 'completed' ? 'bg-emerald-500' : task.status === 'cancelled' ? 'bg-slate-400' : 'bg-red-500'}`} />
@@ -72,14 +72,14 @@ export const MiningDashboardPage: React.FC<MiningDashboardPageProps> = ({ onNavi
         </span>
         <div className="w-28 h-1.5 rounded-full bg-slate-100 overflow-hidden hidden sm:block">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-500"
+            className={`h-full rounded-full transition-all duration-500 ${task.status === 'failed' ? 'bg-red-500' : 'bg-indigo-600'}`}
             style={{ width: `${Math.min(100, Math.max(0, task.progress?.progress ?? 0))}%` }}
           />
         </div>
         <span className="text-[11px] font-mono text-slate-400 hidden md:block w-9 text-right">
           {Math.min(100, Math.max(0, task.progress?.progress ?? 0))}%
         </span>
-        {(task.status === 'running' || task.status === 'queued') && (
+        {(task.status === 'running' || task.status === 'queued') && task.taskId && (
           <button
             onClick={stopMining}
             className="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 border border-red-100 transition-colors cursor-pointer"
@@ -91,10 +91,35 @@ export const MiningDashboardPage: React.FC<MiningDashboardPageProps> = ({ onNavi
         )}
       </div>
 
+      {task.status === 'failed' && (
+        <div className="mb-4 flex items-start justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700 shadow-sm">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-red-800">因子挖掘启动或执行失败</div>
+              <p className="mt-1 text-xs leading-relaxed text-red-700 break-words">
+                {task.progress?.message || task.logs.filter((l) => l.level === 'error').slice(-1)[0]?.message || '未知错误，请查看下方实时日志'}
+              </p>
+            </div>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('home')}
+              className="inline-flex items-center gap-1.5 shrink-0 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              返回主页
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
         <div className="lg:col-span-1">
           <ProgressSidebar
             progress={task.progress}
+            status={task.status}
             factorCount={task.metrics?.totalFactors ?? 0}
             bestRankIc={task.metrics?.rankIc ?? null}
             bestFactorName={task.metrics?.factorName ?? null}

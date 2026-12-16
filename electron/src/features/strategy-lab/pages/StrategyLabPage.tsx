@@ -81,12 +81,14 @@ const StrategyLabPage: React.FC = () => {
       return;
     }
     const name = currentStrategyName || `策略_${new Date().toISOString().slice(0, 10)}`;
+    const poolRef = stockPool?.ref?.trim() || null;
+    const poolParams = { pool_id: poolRef, stock_pool: poolRef };
     try {
       if (currentStrategyId) {
-        await strategyLabService.updateStrategy(currentStrategyId, { code, name });
+        await strategyLabService.updateStrategy(currentStrategyId, { code, name, parameters: poolParams });
         message.success(`策略 "${name}" 已更新`);
       } else {
-        const { id } = await strategyLabService.saveStrategy(name, code);
+        const { id } = await strategyLabService.saveStrategy(name, code, '', [], poolParams);
         setCurrentStrategyId(id);
         setCurrentStrategyName(name);
         message.success(`策略 "${name}" 已保存`);
@@ -94,7 +96,7 @@ const StrategyLabPage: React.FC = () => {
     } catch (err: any) {
       message.error(err?.message || '保存失败');
     }
-  }, [code, currentStrategyId, currentStrategyName]);
+  }, [code, currentStrategyId, currentStrategyName, stockPool]);
 
   const stopPolling = useCallback(() => {
     if (cancelPollRef.current) {
@@ -214,7 +216,7 @@ const StrategyLabPage: React.FC = () => {
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.25, delay: 0.05 }}
-              className="bg-white border border-gray-200 rounded-2xl shadow-sm px-4 py-3"
+              className="bg-white border border-slate-200 rounded-2xl shadow-sm px-4 py-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <Space size="small" wrap>
@@ -255,10 +257,10 @@ const StrategyLabPage: React.FC = () => {
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.25, delay: 0.1 }}
-                className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden"
+                className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden"
                 style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}
               >
-                <div className="px-4 py-2 border-b border-gray-100 flex items-center justify-between">
+                <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-600 tracking-tight">编辑器</span>
                   <Text type="secondary" className="!text-[11px]">Python · Monaco · {code.split('\n').length} lines</Text>
                 </div>

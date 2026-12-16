@@ -94,15 +94,15 @@ export const WfaInterpretation: React.FC<{ wfa: any }> = ({ wfa }) => {
     <div className="mt-3 rounded-xl bg-white/70 border border-slate-100/60 p-3">
       <div className="flex items-center justify-between mb-2">
         <Text className="text-[9px] font-black text-slate-500 uppercase tracking-wider">判断解读</Text>
-        <Text className={clsx('text-[9px] font-black', okCount === checks.length ? 'text-emerald-600' : okCount >= 2 ? 'text-amber-600' : 'text-rose-500')}>
+        <Text className={clsx('text-[9px] font-black', okCount === checks.length ? 'text-emerald-600' : okCount >= 2 ? 'text-amber-600' : 'text-red-500')}>
           {okCount}/{checks.length} 项达标
         </Text>
       </div>
       <div className="space-y-1">
         {checks.map((c, i) => (
           <div key={i} className="flex items-start gap-1.5">
-            <span className={clsx('mt-0.5 text-[8px] font-black', c.ok ? 'text-emerald-500' : 'text-rose-400')}>{c.ok ? '✓' : '✗'}</span>
-            <Text className={clsx('text-[10px] leading-snug', c.ok ? 'text-slate-600' : 'text-rose-500/80')}>
+            <span className={clsx('mt-0.5 text-[8px] font-black', c.ok ? 'text-emerald-500' : 'text-red-400')}>{c.ok ? '✓' : '✗'}</span>
+            <Text className={clsx('text-[10px] leading-snug', c.ok ? 'text-slate-600' : 'text-red-500/80')}>
               <span className="font-bold text-slate-500">{c.label}：</span>{c.text}
             </Text>
           </div>
@@ -136,7 +136,7 @@ export const ModelCard: React.FC<{
       className={clsx(
         'p-3.5 rounded-2xl cursor-pointer transition-all duration-200 border select-none',
         isSelected
-          ? 'bg-white border-blue-500 shadow-lg shadow-blue-100 ring-1 ring-blue-400'
+          ? 'bg-white border-indigo-500 shadow-sm ring-1 ring-indigo-400'
           : 'bg-transparent border-transparent hover:bg-white hover:border-slate-200 hover:shadow-sm'
       )}
     >
@@ -150,14 +150,14 @@ export const ModelCard: React.FC<{
         <Text className="text-[8px] text-slate-400 font-mono">{dayjs(model.created_at).format('YY/MM/DD')}</Text>
       </div>
       <div className="flex items-start justify-between gap-2">
-        <Text className={clsx('font-black text-[11px] tracking-tight truncate block leading-tight min-w-0', isSelected ? 'text-blue-700' : 'text-slate-800')}>
+        <Text className={clsx('font-black text-[11px] tracking-tight truncate block leading-tight min-w-0', isSelected ? 'text-indigo-700' : 'text-slate-800')}>
           {modelDisplayName(model)}
         </Text>
         {canSetDefault && (
           <Button
             size="small"
             type="text"
-            className="h-5 px-2 text-[9px] font-black rounded-md text-slate-500 hover:text-blue-600 hover:bg-blue-50 flex-shrink-0"
+            className="h-5 px-2 text-[9px] font-black rounded-md text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 flex-shrink-0"
             onClick={(e) => {
               e.stopPropagation();
               onSetDefault();
@@ -265,33 +265,33 @@ export const ModelDetailPanel: React.FC<{ model: UserModelRecord }> = ({ model }
               <div 
                 key={item.key} 
                 className={clsx(
-                  "rounded-2xl p-5 border relative group transition-all duration-300 shadow-sm hover:shadow-md",
-                  "bg-gradient-to-br",
-                  item.color === 'blue' ? 'from-blue-50/50 to-slate-100/80 border-blue-100/60' : 
-                  item.color === 'indigo' ? 'from-indigo-50/50 to-slate-100/80 border-indigo-100/60' : 
-                  'from-emerald-50/50 to-slate-100/80 border-emerald-100/60'
+                  "rounded-2xl p-5 border relative group transition-all duration-300 shadow-sm",
+                  item.color === 'blue' ? 'bg-indigo-50/60 border-indigo-200/70' :
+                  item.color === 'indigo' ? 'bg-amber-50/60 border-amber-200/70' :
+                  'bg-emerald-50/60 border-emerald-200/70'
                 )}
               >
                 <div className="flex items-center justify-between mb-3">
                   <Text className="text-[10px] font-black text-slate-500 uppercase tracking-widest opacity-80">{item.label}</Text>
                   <div className={clsx(
                     "h-2 w-2 rounded-full",
-                    item.color === 'blue' && 'bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.4)]',
-                    item.color === 'indigo' && 'bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.4)]',
-                    item.color === 'emerald' && 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.4)]',
+                    item.color === 'blue' && 'bg-indigo-500',
+                    item.color === 'indigo' && 'bg-amber-500',
+                    item.color === 'emerald' && 'bg-emerald-500',
                   )} />
                 </div>
                 
                 <div className="flex flex-col items-center py-1">
-                  <Text className="text-3xl font-black text-slate-800 font-mono tracking-tighter mb-3 drop-shadow-sm">
+                  <Text className="text-3xl font-black text-slate-800 font-mono tracking-tighter mb-3">
                     {item.ic === null ? '—' : item.ic.toFixed(4)}
                   </Text>
                   
                   <div className="flex flex-col items-center gap-1.5 w-full">
                     <div className={clsx(
-                      "px-2 py-0.5 rounded text-[9px] font-black tracking-wider uppercase whitespace-nowrap shadow-sm",
-                      item.color === 'blue' ? 'bg-blue-600 text-white' : 
-                      item.color === 'indigo' ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white'
+                      "px-2.5 py-0.5 rounded-md border text-[10px] font-black tracking-wider uppercase whitespace-nowrap",
+                      item.color === 'blue' ? 'bg-indigo-100/80 text-indigo-700 border-indigo-200' :
+                      item.color === 'indigo' ? 'bg-amber-100/80 text-amber-700 border-amber-200' :
+                      'bg-emerald-100/80 text-emerald-700 border-emerald-200'
                     )}>
                       IR {item.icir?.toFixed(3) || '—'}
                     </div>
@@ -299,7 +299,7 @@ export const ModelDetailPanel: React.FC<{ model: UserModelRecord }> = ({ model }
                     <div className={clsx(
                       "text-[9px] font-bold flex items-center justify-center gap-1 px-2 py-0.5 rounded-full border whitespace-nowrap bg-white/60 shadow-inner",
                       item.trendLabel === '基线' ? 'border-slate-100 text-slate-400' :
-                      item.trendLabel.includes('+') ? 'border-rose-100 text-rose-600 bg-rose-50/50' : 'border-emerald-100 text-emerald-600 bg-emerald-50/50'
+                      item.trendLabel.includes('+') ? 'border-red-100 text-red-600 bg-red-50/50' : 'border-emerald-100 text-emerald-600 bg-emerald-50/50'
                     )}>
                       {item.trendLabel === '基线' ? <Activity size={8} /> : item.trendLabel.includes('+') ? <ChevronUp size={8} /> : <ChevronDown size={8} />}
                       <span className="opacity-70">较上段</span>
@@ -328,13 +328,13 @@ export const ModelDetailPanel: React.FC<{ model: UserModelRecord }> = ({ model }
             <div className="glass-panel rounded-3xl p-6 border border-slate-100/50">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <div className="h-4 w-1 bg-violet-500 rounded-full" />
+                  <div className="h-4 w-1 bg-indigo-500 rounded-full" />
                   <Text className="text-xs font-black text-slate-800 uppercase">特征工程资产 ({features.length})</Text>
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5 max-h-[300px] overflow-y-auto custom-scrollbar">
                 {features.map((f, i) => (
-                  <Tag key={i} className="m-0 px-2 py-0.5 rounded-md border-0 bg-slate-100/80 text-slate-600 text-[10px] font-mono hover:bg-violet-50 hover:text-violet-600 transition-colors cursor-default">
+                  <Tag key={i} className="m-0 px-2 py-0.5 rounded-md border-0 bg-slate-100/80 text-slate-600 text-[10px] font-mono hover:bg-indigo-50 hover:text-indigo-600 transition-colors cursor-default">
                     {f}
                   </Tag>
                 ))}
@@ -367,7 +367,7 @@ export const ModelDetailPanel: React.FC<{ model: UserModelRecord }> = ({ model }
           {timePeriods && (() => {
             const splitStats = calcTimeSplitStats(timePeriods);
             const segments = [
-              { label: '训练集', range: timePeriods.train, days: splitStats.train.days, color: 'bg-blue-500' },
+              { label: '训练集', range: timePeriods.train, days: splitStats.train.days, color: 'bg-indigo-500' },
               ...(splitStats.val ? [{ label: '验证集', range: timePeriods.val, days: splitStats.val.days, color: 'bg-indigo-500' }] : []),
               ...(splitStats.test ? [{ label: '测试集', range: timePeriods.test, days: splitStats.test.days, color: 'bg-emerald-500' }] : []),
             ];
@@ -412,10 +412,10 @@ export const ModelDetailPanel: React.FC<{ model: UserModelRecord }> = ({ model }
           )}
 
           {meta.wfa?.enabled && meta.wfa.windows?.length > 0 && (
-            <div className="glass-panel rounded-3xl p-5 border border-violet-100/60 bg-gradient-to-br from-violet-50/30 to-white">
+            <div className="glass-panel rounded-3xl p-5 border border-indigo-100/60 bg-indigo-50">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <Activity size={13} className="text-violet-500" />
+                  <Activity size={13} className="text-indigo-500" />
                   <Text className="text-[10px] font-black text-slate-400 uppercase tracking-widest">WFA 稳定性诊断</Text>
                 </div>
                 <Tag className={clsx('m-0 rounded-full border-0 px-2 py-0.5 text-[9px] font-black', meta.wfa.stability === 'stable' ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600')}>
@@ -426,7 +426,7 @@ export const ModelDetailPanel: React.FC<{ model: UserModelRecord }> = ({ model }
               <div className="grid grid-cols-2 gap-2 mb-4">
                 <div className="flex flex-col items-center gap-0.5 p-2 bg-white/70 rounded-xl border border-slate-100/60">
                   <Text className="text-[8px] text-slate-400 uppercase tracking-wider">IC 均值</Text>
-                  <Text className={clsx('text-base font-black font-mono', Number(meta.wfa.ic_mean) >= 0.05 ? 'text-emerald-600' : Number(meta.wfa.ic_mean) >= 0 ? 'text-amber-600' : 'text-rose-500')}>
+                  <Text className={clsx('text-base font-black font-mono', Number(meta.wfa.ic_mean) >= 0.05 ? 'text-emerald-600' : Number(meta.wfa.ic_mean) >= 0 ? 'text-amber-600' : 'text-red-500')}>
                     {Number(meta.wfa.ic_mean).toFixed(4)}
                   </Text>
                 </div>
@@ -457,7 +457,7 @@ export const ModelDetailPanel: React.FC<{ model: UserModelRecord }> = ({ model }
                       <div className="flex-1 min-w-0">
                         <Text className="text-[9px] text-slate-400 font-mono block truncate">{w.val_start} → {w.val_end}</Text>
                       </div>
-                      <Text className={clsx('text-[10px] font-black font-mono', ic >= 0.05 ? 'text-emerald-600' : ic >= 0 ? 'text-amber-600' : 'text-rose-500')}>
+                      <Text className={clsx('text-[10px] font-black font-mono', ic >= 0.05 ? 'text-emerald-600' : ic >= 0 ? 'text-amber-600' : 'text-red-500')}>
                         {ic.toFixed(4)}
                       </Text>
                     </div>
@@ -541,7 +541,7 @@ export const TrainingSourcePanel: React.FC<{
         <div className="glass-panel w-56 rounded-2xl p-4 border border-slate-100/50 flex items-center gap-3">
           <div className={clsx(
             "w-10 h-10 rounded-xl flex items-center justify-center",
-            status === 'completed' ? "bg-emerald-500/10 text-emerald-500" : "bg-blue-500/10 text-blue-500"
+            status === 'completed' ? "bg-emerald-500/10 text-emerald-500" : "bg-indigo-500/10 text-indigo-500"
           )}>
             {isLoading ? <Spin size="small" /> : (status === 'completed' ? <CheckCircle2 size={22} /> : <Clock size={22} />)}
           </div>
@@ -557,7 +557,7 @@ export const TrainingSourcePanel: React.FC<{
         <div className="bg-slate-900/90 px-5 py-3 flex items-center justify-between border-b border-white/5 shrink-0">
           <div className="flex items-center gap-2">
             <div className="flex gap-1.5 mr-2">
-              <div className="w-2.5 h-2.5 rounded-full bg-rose-500/80" />
+              <div className="w-2.5 h-2.5 rounded-full bg-red-500/80" />
               <div className="w-2.5 h-2.5 rounded-full bg-amber-500/80" />
               <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" />
             </div>
@@ -586,7 +586,7 @@ export const TrainingSourcePanel: React.FC<{
                     <span className={clsx(
                       "flex-1",
                       isNotice && "text-emerald-400",
-                      isError && "text-rose-400 font-bold",
+                      isError && "text-red-400 font-bold",
                       !isNotice && !isError && "text-slate-300"
                     )}>
                       {line}
@@ -675,8 +675,8 @@ export const AttributionAnalysisPanel: React.FC<{
           </Tag>
         </div>
         <Space>
-          <Button onClick={onRefresh} loading={loading} size="small" className="rounded-full h-8 text-[11px] font-bold border-slate-300 px-6 hover:border-violet-400 hover:text-violet-600 transition-all">刷新数据</Button>
-          <Button onClick={handleExport} icon={<Download size={14} />} size="small" className="rounded-full h-8 text-[11px] font-bold border-slate-300 px-6 hover:border-blue-400 hover:text-blue-600 transition-all">数据导出</Button>
+          <Button onClick={onRefresh} loading={loading} size="small" className="rounded-full h-8 text-[11px] font-bold border-slate-300 px-6 hover:border-indigo-400 hover:text-indigo-600 transition-all">刷新数据</Button>
+          <Button onClick={handleExport} icon={<Download size={14} />} size="small" className="rounded-full h-8 text-[11px] font-bold border-slate-300 px-6 hover:border-indigo-400 hover:text-indigo-600 transition-all">数据导出</Button>
         </Space>
       </div>
 
@@ -734,11 +734,11 @@ export const AttributionAnalysisPanel: React.FC<{
                       const percent = Math.min((v / maxAbsShap) * 100, 100);
                       return (
                         <div className="flex items-center w-full px-2 gap-3">
-                          <BarChart3 size={14} className="text-violet-400 shrink-0" />
+                          <BarChart3 size={14} className="text-indigo-400 shrink-0" />
                           <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden relative">
-                            <div className="h-full bg-violet-500 rounded-full" style={{ width: `${percent}%` }} />
+                            <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${percent}%` }} />
                           </div>
-                          <Text className="text-[10px] font-mono font-black text-violet-600 shrink-0 w-[60px] text-right">
+                          <Text className="text-[10px] font-mono font-black text-indigo-600 shrink-0 w-[60px] text-right">
                             {Number(v || 0).toFixed(6)}
                           </Text>
                         </div>
@@ -754,7 +754,7 @@ export const AttributionAnalysisPanel: React.FC<{
                     sorter: (a, b) => (a.mean_shap || 0) - (b.mean_shap || 0),
                     render: (v) => (
                       <div className="flex flex-col items-center leading-none">
-                        <Text className={clsx("text-[10px] font-mono font-black px-2 py-0.5 rounded", v >= 0 ? "text-rose-600 bg-rose-50" : "text-emerald-600 bg-emerald-50")}>
+                        <Text className={clsx("text-[10px] font-mono font-black px-2 py-0.5 rounded", v >= 0 ? "text-red-600 bg-red-50" : "text-emerald-600 bg-emerald-50")}>
                           {v >= 0 ? '+' : ''}{Number(v || 0).toFixed(6)}
                         </Text>
                       </div>
@@ -779,22 +779,22 @@ export const AttributionAnalysisPanel: React.FC<{
             {/* 右侧：说明 + 操作区 */}
             <div className="col-span-4 flex flex-col gap-4">
               <div className="bg-slate-50 rounded-2xl p-5 border border-slate-200 flex flex-col shadow-inner">
-                <div className="flex items-center gap-2 mb-4 text-violet-600">
+                <div className="flex items-center gap-2 mb-4 text-indigo-600">
                   <Info size={16} />
                   <Text className="text-xs font-black uppercase tracking-widest">说明</Text>
                 </div>
 
                 <div className="space-y-4 mb-4">
-                  <div className="relative pl-3 border-l-2 border-violet-400">
+                  <div className="relative pl-3 border-l-2 border-indigo-400">
                     <Text className="text-[11px] font-black text-slate-700 block mb-1">平均绝对贡献 (影响力)</Text>
                     <Text className="text-[10px] text-slate-500 leading-tight block">
                       代表因子的“话语权”。数值越高，说明该因子在模型判断中说话分量越重。
                     </Text>
                   </div>
-                  <div className="relative pl-3 border-l-2 border-rose-400">
+                  <div className="relative pl-3 border-l-2 border-red-400">
                     <Text className="text-[11px] font-black text-slate-700 block mb-1">方向 (因子脾气)</Text>
                     <Text className="text-[10px] text-slate-500 leading-tight block">
-                      <span className="text-rose-600 font-bold">正向</span> 表示因子越大模型越看好；<span className="text-emerald-600 font-bold">负向</span> 则相反。
+                      <span className="text-red-600 font-bold">正向</span> 表示因子越大模型越看好；<span className="text-emerald-600 font-bold">负向</span> 则相反。
                     </Text>
                   </div>
                   <div className="relative pl-3 border-l-2 border-emerald-400">
@@ -840,6 +840,10 @@ export const AttributionAnalysisPanel: React.FC<{
 
 export const InferenceCenterPanel: React.FC<{
   model: UserModelRecord;
+  registeredModels?: UserModelRecord[];
+  modelsLoading?: boolean;
+  onSelectModel?: (modelId: string) => void;
+  marketLabel?: string;
   inferenceDate: dayjs.Dayjs | null;
   onDateChange: (d: dayjs.Dayjs | null) => void;
   targetDate: string;
@@ -866,20 +870,27 @@ export const InferenceCenterPanel: React.FC<{
   historyDateFilter: dayjs.Dayjs | null;
   onHistoryDateFilterChange: (value: dayjs.Dayjs | null) => void;
   onDeleteHistory?: (runId: string) => void;
+  inferPoolRef?: string | null;
+  inferPoolName?: string;
+  onOpenPoolPicker?: () => void;
+  onClearPool?: () => void;
 }> = ({
-  model, inferenceDate, onDateChange, targetDate, targetDateLoading, horizonDays,
-  running, onRun, onRunAsDefault, isDefault, defaultModel, lastRun, history, historyLoading,
+  model, registeredModels = [], modelsLoading = false, onSelectModel, marketLabel = 'A股',
+  inferenceDate, onDateChange, targetDate, targetDateLoading, horizonDays,
+  running, onRun, onRunAsDefault, isDefault, defaultModel, lastRun,
   latestInferenceRun, latestInferenceRunLoading, precheck, precheckLoading, onRefreshPrecheck,
-  historyRunIdFilter, onHistoryRunIdFilterChange, historyStatusFilter, onHistoryStatusFilterChange, historyDateFilter, onHistoryDateFilterChange,
-  onDeleteHistory,
+  inferPoolRef, inferPoolName, onOpenPoolPicker, onClearPool,
 }) => {
-  // 本次推理排名：单日推理完成后自动拉取该 run 的排名结果并展示在右侧
+  const currentModelName = modelDisplayName(model);
   const [rankingResult, setRankingResult] = useState<InferenceRankingResult | null>(null);
   const [rankingLoading, setRankingLoading] = useState(false);
-  // 点排名行 → 精简版个股终端弹窗（K 线 + 该 run 模型的分数曲线）
   const [miniStock, setMiniStock] = useState<InferenceRankingItem | null>(null);
+  const [rankingKeyword, setRankingKeyword] = useState('');
+  const [precheckExpanded, setPrecheckExpanded] = useState(false);
 
   useEffect(() => {
+    setMiniStock(null);
+    setRankingKeyword('');
     const runId = lastRun?.run_id;
     if (!runId || lastRun?.status !== 'completed') {
       setRankingResult(null);
@@ -903,292 +914,539 @@ export const InferenceCenterPanel: React.FC<{
     };
   }, [lastRun?.run_id, lastRun?.status]);
 
-  const topRankings = rankingResult?.rankings?.slice(0, 200) ?? [];
-  // 固定视口只露出 10 行，其余仍内部滚动（不随左侧栏被拉高）
-  const rankingPanelHeight = 12 * 2 + 28 + 10 * 32 + 9 * 4;
+  const topRankings = useMemo(() => {
+    const base = rankingResult?.rankings?.slice(0, 200) ?? [];
+    const kw = rankingKeyword.trim().toLowerCase();
+    if (!kw) return base;
+    return base.filter((r) =>
+      r.code.toLowerCase().includes(kw) ||
+      (r.name || '').toLowerCase().includes(kw) ||
+      (r.industry || '').toLowerCase().includes(kw)
+    );
+  }, [rankingResult, rankingKeyword]);
+
+  const todayStr = dayjs().format('YYYY-MM-DD');
+  const isEffective = Boolean(
+    latestInferenceRun?.run_id &&
+    latestInferenceRun.prediction_trade_date &&
+    latestInferenceRun.prediction_trade_date >= todayStr
+  );
+  const precheckItems = (precheck?.items || []).filter(
+    (item) => item.key !== 'calendar_trade_date' && item.key !== 'data_fallback'
+  ).slice(0, 8);
+  const passedCount = precheckItems.filter((item) => item.passed).length;
+  const showPrecheckDetails = precheckExpanded || Boolean(precheck && !precheck.passed);
+  const runDisabled = running || !precheck?.passed;
+
+  const dist = lastRun?.score_distribution;
+  const scoreMean = dist?.mean != null ? Number(dist.mean) : null;
 
   return (
-    <div className="pt-0 pb-10">
-      {/* 这里的 items-stretch 是关键，让左右两列等高 */}
-      <div className="grid grid-cols-12 gap-5 items-stretch">
-        {/* 左侧：任务执行流 */}
-        <div className="col-span-8 space-y-4 flex flex-col">
-          {/* 前置检查 */}
-          <div className="glass-panel rounded-3xl p-5 border border-slate-100/50">
-             <div className="flex items-center justify-between mb-5">
-                <div className="flex items-center gap-3">
-                  <div className="bg-emerald-500/10 p-2 rounded-xl text-emerald-600">
-                    <Shield size={18} />
-                  </div>
-                  <div className="flex flex-col">
-                    <Text className="text-sm font-black text-slate-800 uppercase tracking-tight leading-none mb-1">推理前置预检</Text>
-                    <Text className="text-xs text-slate-500">行情数据与模型依赖项状态</Text>
+    <div className="flex h-full min-h-0 flex-col gap-4 xl:flex-row">
+      {/* 左栏：推理指挥舱（定宽 408px，独立滚动，预检默认收起摘要、阻断自动展开） */}
+      <div className="custom-scrollbar flex shrink-0 flex-col gap-3.5 pb-2 xl:w-[408px] xl:overflow-y-auto xl:pr-1">
+        {/* 1. 推理发射台（Launchpad） */}
+        <section className="rounded-[22px] border border-slate-200/80 bg-white p-5 text-slate-800 shadow-sm">
+          <div className="flex flex-col gap-3.5">
+            {/* 眉标 + 默认模型按钮 */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Activity size={14} className="text-indigo-600" />
+                <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">
+                  Launchpad · 推理发射台
+                </span>
+              </div>
+              <Tooltip title={isDefault ? '已是模拟盘默认模型（模拟交易将直接消费其最新批次）' : '设为模拟盘默认模型'}>
+                <button
+                  type="button"
+                  onClick={isDefault ? undefined : onRunAsDefault}
+                  disabled={isDefault}
+                  className={clsx(
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors',
+                    isDefault
+                      ? 'cursor-default border-indigo-200 bg-indigo-50 text-indigo-600'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-600'
+                  )}
+                >
+                  <Star size={11} fill={isDefault ? 'currentColor' : 'none'} />
+                  {isDefault ? '默认生效' : '设为默认'}
+                </button>
+              </Tooltip>
+            </div>
+
+            {/* 模型选择 + 元信息 */}
+            <div className="space-y-2">
+              {onSelectModel && registeredModels.length > 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-[#f6f8fa] px-2.5 py-1 transition-colors hover:border-indigo-300">
+                  <Select
+                    value={model.model_id}
+                    placeholder={modelsLoading ? '加载中…' : `暂无${marketLabel}模型`}
+                    onChange={onSelectModel}
+                    loading={modelsLoading}
+                    allowClear={false}
+                    variant="borderless"
+                    optionLabelProp="title"
+                    className="w-full [&_.ant-select-arrow]:!text-slate-400 [&_.ant-select-selection-item]:!text-[14px] [&_.ant-select-selection-item]:!font-extrabold [&_.ant-select-selection-item]:!text-slate-800"
+                    options={registeredModels.map((m) => ({
+                      value: m.model_id,
+                      title: modelDisplayName(m),
+                      label: (
+                        <div className="flex items-center justify-between gap-2 text-[13px]">
+                          <span className="truncate font-semibold">{modelDisplayName(m)}</span>
+                          {m.is_default && (
+                            <span className="rounded-md border border-indigo-100 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600">默认</span>
+                          )}
+                        </div>
+                      ),
+                    }))}
+                  />
+                </div>
+              ) : (
+                <div className="truncate text-base font-extrabold text-slate-800">{currentModelName}</div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600">
+                  {extractModelType(model)}
+                </span>
+                <span className="rounded-md border border-indigo-100 bg-indigo-50 px-2 py-0.5 font-mono font-bold text-indigo-600">
+                  周期 T+{horizonDays}
+                </span>
+                <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-500">
+                  {marketLabel}市场
+                </span>
+              </div>
+            </div>
+
+            {/* 行情基准日 & 目标日双联格 */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl border border-slate-200/80 bg-[#f6f8fa] px-3 py-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">行情基准日</span>
+                  <Calendar size={12} className="text-slate-400" />
+                </div>
+                <div className="mt-1 flex justify-center">
+                  <DatePicker
+                    value={inferenceDate}
+                    onChange={onDateChange}
+                    disabledDate={(d) => d.isAfter(dayjs())}
+                    variant="borderless"
+                    allowClear={false}
+                    suffixIcon={null}
+                    className="w-full !p-0 [&_.ant-picker-input>input]:!text-center [&_.ant-picker-input>input]:!font-mono [&_.ant-picker-input>input]:!text-[13px] [&_.ant-picker-input>input]:!font-bold [&_.ant-picker-input>input]:!text-slate-800"
+                  />
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 bg-[#f6f8fa] px-3 py-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    目标日 T+{horizonDays}
+                  </span>
+                  <Clock size={12} className="text-slate-400" />
+                </div>
+                <div className="mt-1.5 text-center font-mono text-[13px] font-bold text-slate-800">
+                  {targetDateLoading ? '...' : targetDate || '—'}
+                </div>
+              </div>
+            </div>
+
+            {/* 推理股票池 */}
+            {onOpenPoolPicker && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#f6f8fa] px-3 py-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Layers size={13} className={inferPoolRef ? 'text-indigo-600 shrink-0' : 'text-slate-400 shrink-0'} />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">信号范围</div>
+                    <div className="truncate text-xs font-bold text-slate-800">
+                      {inferPoolRef ? (inferPoolName || inferPoolRef) : '全市场截面'}
+                    </div>
                   </div>
                 </div>
-                <Button 
-                  onClick={onRefreshPrecheck} 
-                  loading={precheckLoading}
-                  className="rounded-full border-slate-200 text-xs font-bold h-8 px-4"
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {inferPoolRef && onClearPool && (
+                    <button
+                      type="button"
+                      onClick={onClearPool}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600"
+                    >
+                      全市场
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenPoolPicker}
+                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-600 transition-colors hover:bg-indigo-100"
+                  >
+                    {inferPoolRef ? '更换' : '选股票池'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 主执行按钮 */}
+            <div className="flex items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={onRun}
+                disabled={runDisabled}
+                className={clsx(
+                  'flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-[13px] font-extrabold transition-colors',
+                  runDisabled
+                    ? 'cursor-not-allowed bg-slate-200 text-slate-400'
+                    : 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700'
+                )}
+              >
+                {running ? (
+                  <RefreshCw size={15} className="animate-spin" />
+                ) : (
+                  <Play size={15} fill="currentColor" />
+                )}
+                {running ? '推理执行中…' : '立即执行截面推理'}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. 前置预检健康卡（默认折叠摘要，FAIL 自动展开） */}
+        <section className="rounded-[22px] border border-slate-200/80 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className={clsx(
+                'flex h-8 w-8 items-center justify-center rounded-xl border',
+                precheck?.passed
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-red-200 bg-red-50 text-red-700'
+              )}>
+                <Shield size={15} />
+              </div>
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-400">Precheck</div>
+                <div className="text-[13px] font-black tracking-tight text-slate-800">
+                  前置预检
+                  {precheck && (
+                    <span className="ml-2 font-mono text-xs font-bold text-slate-400">
+                      {passedCount}/{precheckItems.length}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {precheck && (
+                <span className={clsx(
+                  'rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold',
+                  precheck.passed
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border-red-200 bg-red-50 text-red-700'
+                )}>
+                  {precheck.passed ? 'PASS' : 'FAIL'}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onRefreshPrecheck}
+                disabled={precheckLoading}
+                title="刷新预检"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={precheckLoading ? 'animate-spin' : ''} />
+              </button>
+              {precheck && (
+                <button
+                  type="button"
+                  onClick={() => setPrecheckExpanded((prev) => !prev)}
+                  title={showPrecheckDetails ? '收起明细' : '展开明细'}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:border-indigo-300 hover:text-indigo-600"
                 >
-                  刷新检查
-                </Button>
-             </div>
-
-             <Spin spinning={precheckLoading}>
-               {precheck ? (
-                 <div className="space-y-4">
-                    <div className={clsx(
-                      "flex items-center justify-between p-3.5 rounded-2xl border",
-                      precheck.passed ? "bg-emerald-50/40 border-emerald-100/60" : "bg-rose-50/40 border-rose-100/60"
-                    )}>
-                      <div className="flex items-center gap-3">
-                        {precheck.passed ? <CheckCircle2 size={20} className="text-emerald-500" /> : <AlertCircle size={20} className="text-rose-500" />}
-                        <div>
-                          <Text className="text-xs font-black text-slate-800 block leading-tight">
-                            {precheck.passed ? "环境就绪" : "预检阻断"}
-                          </Text>
-                           <Text className="text-xs text-slate-500">
-                             数据截止: {precheck.data_trade_date}
-                           </Text>
-                         </div>
-                       </div>
-                       <Tag color={precheck.passed ? 'green' : 'red'} className="m-0 px-3 py-0 rounded-full border-0 font-black text-xs">
-                        {precheck.passed ? 'PASS' : 'FAIL'}
-                      </Tag>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5">
-                      {precheck.items.filter(item => item.key !== 'calendar_trade_date' && item.key !== 'data_fallback').slice(0, 8).map(item => (
-                        <div key={item.key} className="flex items-center justify-between p-2.5 bg-white/40 rounded-xl border border-slate-100/60">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div className={clsx("w-1 h-1 rounded-full shrink-0", item.passed ? "bg-emerald-500" : "bg-rose-500")} />
-                            <Text className="text-xs font-bold text-slate-700 truncate">{item.label}</Text>
-                           </div>
-                            {item.passed ? <CheckCircle2 size={14} className="text-emerald-400" /> : <AlertCircle size={14} className="text-rose-400" />}
-                        </div>
-                      ))}
-                    </div>
-                 </div>
-               ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span className="text-xs">暂无预检</span>} />}
-             </Spin>
+                  {showPrecheckDetails ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* 手动执行面板 */}
-          <div className="glass-panel rounded-3xl p-5 border border-slate-100/50 bg-blue-50/5 flex-1 flex flex-col">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="bg-blue-500/10 p-2 rounded-xl text-blue-600">
-                <Play size={18} />
+          <Spin spinning={precheckLoading}>
+            {precheck ? (
+              <div className="mt-3 space-y-2.5">
+                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
+                  <span className="font-semibold text-slate-500">行情数据截止日</span>
+                  <span className="font-mono font-bold text-slate-800">{precheck.data_trade_date || '—'}</span>
+                </div>
+                {showPrecheckDetails && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {precheckItems.map((item) => {
+                      const displayLabel = item.label.replace(/^QuantDB\s+/i, '');
+                      return (
+                        <div
+                          key={item.key}
+                          className="flex items-center justify-between rounded-xl border border-slate-200/70 bg-slate-50/70 px-2.5 py-1.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className={clsx('h-1.5 w-1.5 shrink-0 rounded-full', item.passed ? 'bg-emerald-500' : 'bg-red-500')} />
+                            <span className="truncate text-[11px] font-semibold text-slate-700" title={displayLabel}>
+                              {displayLabel}
+                            </span>
+                          </div>
+                          {item.passed ? (
+                            <CheckCircle2 size={12} className="shrink-0 text-emerald-600" />
+                          ) : (
+                            <AlertCircle size={12} className="shrink-0 text-red-600" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-              <Text className="text-sm font-black text-slate-800 uppercase tracking-tight leading-none">手动推理执行</Text>
-            </div>
+            ) : (
+              <div className="mt-3 flex justify-center py-3">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span className="text-xs">暂无预检</span>} />
+              </div>
+            )}
+          </Spin>
+        </section>
 
-            <div className="grid grid-cols-12 gap-5 items-end mb-4">
-              <div className="col-span-4">
-                <Text className="text-xs font-bold text-slate-500 mb-1.5 block pl-1">行情基准日</Text>
-                <DatePicker
-                  value={inferenceDate}
-                  onChange={onDateChange}
-                  disabledDate={d => d.isAfter(dayjs())}
-                  className="w-full rounded-xl h-10 border-slate-100 bg-white"
-                />
-              </div>
-              <div className="col-span-4">
-                <Text className="text-xs font-bold text-slate-500 mb-1.5 block pl-1">预测目标 T+{horizonDays}</Text>
-                <div className="h-10 flex items-center px-4 bg-blue-50/20 rounded-xl border border-blue-100/40">
-                  <Calendar size={14} className="text-blue-400 mr-2" />
-                  <Text className="font-mono font-black text-sm text-blue-700">{targetDateLoading ? '...' : targetDate || '—'}</Text>
+        {/* 3. 当前模拟生效批次（独立卡片，不显示模型长别名） */}
+        <section className="rounded-[22px] border border-slate-200/80 bg-white p-4 shadow-sm">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="text-xs font-black tracking-tight text-slate-800">当前模拟生效批次</span>
+            <span className={clsx(
+              'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase',
+              isEffective
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-slate-200 bg-slate-50 text-slate-400'
+            )}>
+              <span className={clsx('h-1.5 w-1.5 rounded-full', isEffective ? 'bg-emerald-500' : 'bg-slate-300')} />
+              {isEffective ? 'Active' : 'Inactive'}
+            </span>
+          </div>
+          <Spin spinning={latestInferenceRunLoading}>
+            {isEffective && latestInferenceRun ? (
+              <div className="rounded-xl border border-slate-200/80 bg-[#f6f8fa] px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="truncate font-mono font-bold text-slate-800" title={latestInferenceRun.run_id}>
+                    {latestInferenceRun.run_id}
+                  </span>
+                  <span className="shrink-0 rounded-md border border-indigo-100 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-600">
+                    {latestInferenceRun.prediction_trade_date}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>更新时间</span>
+                  <span className="shrink-0 font-mono text-slate-500">{formatPanelDateTime(latestInferenceRun.updated_at)}</span>
                 </div>
               </div>
-              <div className="col-span-4 flex gap-2">
-                <Button 
-                  type="primary" 
-                  size="large"
-                  onClick={onRun}
-                  loading={running}
-                  disabled={!precheck?.passed}
-                  className="flex-1 rounded-xl h-10 bg-blue-600 border-0 font-bold shadow-md shadow-blue-100 text-xs"
-                >
-                  立即执行
-                </Button>
-<Tooltip title={isDefault ? '已是默认模型' : '设为默认模型'}>
-                  <Button 
-                    size="large"
-                    icon={
-                      <Star
-                        size={15}
-                        fill={isDefault ? '#fcd34d' : 'none'}
-                        className={isDefault ? 'text-yellow-300' : 'text-slate-300'}
-                      />
-                    }
-                    onClick={isDefault ? undefined : onRunAsDefault}
-                    className={clsx(
-                      'rounded-xl h-10 w-10 border transition-colors',
-                      isDefault
-                        ? 'border-yellow-100 bg-yellow-50/60 cursor-default shadow-none'
-                        : 'border-slate-200 hover:border-yellow-200 hover:bg-yellow-50/40'
-                    )}
-                  />
-                </Tooltip>
+            ) : (
+              <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs text-slate-400">
+                <Clock size={14} className="shrink-0 text-slate-300" />
+                <span>暂无当日生效推理批次</span>
+              </div>
+            )}
+          </Spin>
+        </section>
+
+        {/* 4. 自动生产补齐（独立卡片） */}
+        <section className="rounded-[22px] border border-slate-200/80 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-indigo-100 bg-indigo-50 text-indigo-600">
+                <RefreshCw size={14} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-black text-slate-800">自动生产补齐</div>
+                <div className="truncate text-[11px] text-slate-400">工作日 06:00–16:30 每 30 分钟补齐默认模型缺口</div>
               </div>
             </div>
+            <span className={clsx(
+              'shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold',
+              isDefault
+                ? 'border-indigo-100 bg-indigo-50 text-indigo-600'
+                : 'border-slate-200 bg-slate-50 text-slate-500'
+            )}>
+              {isDefault ? '已纳入' : '非默认'}
+            </span>
+          </div>
+        </section>
+      </div>
 
-            <div className="mt-auto flex items-start gap-2.5 p-3.5 bg-blue-50/40 rounded-2xl border border-blue-100/30">
-               <Info size={14} className="text-blue-400 mt-0.5 shrink-0" />
-                 <Text className="text-xs text-blue-700 leading-relaxed">
-                  <span className="font-black mr-1">温馨提示：</span>
-                  手动运行的结果会记录为”手动任务”。如果你点亮星星设为”默认”，模拟交易将直接使用本次推理的结果。
-                  顶部可切换推理股票池：选池后仅池内标的落信号，不进模型 pred.parquet。
-                </Text>
+      {/* 右栏：信号结果主舞台（4 联居中指标卡 + 5 列等宽居中排行榜） */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
+        {/* 顶部 4 联指标卡 */}
+        <div className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-[20px] border border-slate-200/80 bg-white px-4 py-3.5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-500">本次信号数</span>
+              <BarChart3 size={14} className="text-indigo-500" />
+            </div>
+            <div className="mt-2 text-center font-mono text-2xl font-black tracking-tight text-slate-800">
+              {lastRun?.signals_count != null ? lastRun.signals_count.toLocaleString('zh-CN') : '—'}
+            </div>
+          </div>
+
+          <div className="rounded-[20px] border border-slate-200/80 bg-white px-4 py-3.5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-500">正分标的</span>
+              <span className="h-2 w-2 rounded-full bg-red-500" />
+            </div>
+            <div className="mt-2 text-center font-mono text-2xl font-black tracking-tight text-red-600">
+              {dist?.positive_count != null ? dist.positive_count.toLocaleString('zh-CN') : '—'}
+            </div>
+          </div>
+
+          <div className="rounded-[20px] border border-slate-200/80 bg-white px-4 py-3.5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-500">负分标的</span>
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            </div>
+            <div className="mt-2 text-center font-mono text-2xl font-black tracking-tight text-emerald-600">
+              {dist?.negative_count != null ? dist.negative_count.toLocaleString('zh-CN') : '—'}
+            </div>
+          </div>
+
+          <div className="rounded-[20px] border border-slate-200/80 bg-white px-4 py-3.5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-500">截面均分</span>
+              <TrendingUp size={14} className="text-indigo-500" />
+            </div>
+            <div
+              className={clsx(
+                'mt-2 text-center font-mono text-2xl font-black tracking-tight',
+                scoreMean == null ? 'text-slate-400' : scoreMean >= 0 ? 'text-red-600' : 'text-emerald-600'
+              )}
+            >
+              {scoreMean != null ? scoreMean.toFixed(4) : '—'}
             </div>
           </div>
         </div>
 
-        {/* 右侧：状态与历史 - 使用 flex-1 拉齐高度 */}
-        <div className="col-span-4 space-y-4 flex flex-col h-full">
-           <div className="glass-panel rounded-2xl p-4 border border-slate-100/50 bg-gradient-to-br from-white to-emerald-50/10">
-              {(() => {
-                const todayStr = dayjs().format('YYYY-MM-DD');
-                const latestDate = latestInferenceRun?.prediction_trade_date;
-                const isEffective = !!(latestInferenceRun?.run_id && latestDate && latestDate >= todayStr);
-                // 自动推理只跑默认模型，故此卡恒定展示默认模型，而不是当前查看的
-                // model；「当前查看的是否默认」由下方「每日自动补全」卡的标签承担。
-                const effectiveName = defaultModel ? modelDisplayName(defaultModel) : '未设置默认模型';
-
-                return (
-                  <>
-                    <div className="flex items-center justify-between mb-2.5">
-                      <Text className="text-xs font-bold text-slate-500">模拟盘生效模型</Text>
-                      <Badge
-                        status={isEffective ? 'processing' : 'default'}
-                        text={
-                          <span
-                            className={`text-xs font-bold uppercase ${
-                              isEffective ? 'text-emerald-600' : 'text-slate-400'
-                            }`}
-                          >
-                            {isEffective ? 'Active' : 'Inactive'}
-                          </span>
-                        }
-                      />
-                    </div>
-                    <Spin spinning={latestInferenceRunLoading}>
-                      <div className="bg-white/60 rounded-xl p-3 border border-emerald-100/30">
-                        <div className="flex items-center gap-1.5">
-                          <Star size={13} className="text-amber-400 shrink-0" fill="currentColor" />
-                          <Text className="text-sm font-bold text-slate-800 truncate">
-                            {effectiveName}
-                          </Text>
-                        </div>
-                        <div className="mt-2 flex items-center justify-between gap-2">
-                          <Tag className="m-0 bg-emerald-500 text-white border-0 text-xs font-bold px-1.5 leading-none py-0.5">
-                            {latestDate ? `信号日 ${latestDate}` : '暂无信号'}
-                          </Tag>
-                          {latestInferenceRun?.updated_at && (
-                            <Text className="text-xs text-slate-500 font-mono leading-none">
-                              {dayjs(latestInferenceRun.updated_at).format('HH:mm')}
-                            </Text>
-                          )}
-                        </div>
-                      </div>
-                      {/* 当前查看模型是否为默认，由下方「每日自动补全」卡的
-                          「默认模型已纳入/未纳入」标签承担，此处不重复占高度。 */}
-                    </Spin>
-                  </>
-                );
-              })()}
-           </div>
-
-            {/* 本次推理排名：固定视口只露出 10 行，其余内部滚动。
-                必须用固定高度 + shrink-0：右列在 items-stretch 网格里，改成
-                flex-1 会随左列高度无限长高，并把左列的股票池容器挤扁。 */}
-            <div
-              className="glass-panel rounded-2xl p-3 border border-slate-100/50 bg-white flex flex-col overflow-hidden shrink-0"
-              style={{ height: rankingPanelHeight }}
-            >
-               <div className="flex items-center justify-between mb-2 shrink-0">
-                  <Text className="text-xs font-bold text-slate-500">本次推理排名</Text>
-                  {rankingLoading && <Spin size="small" />}
-                  {!rankingLoading && rankingResult && (
-                    <Tag className="m-0 border-0 text-xs font-bold px-2 rounded-md bg-blue-50 text-blue-600">
-                     {rankingResult.target_date} · {rankingResult.rankings.length} 只
-                   </Tag>
-                 )}
-               </div>
-               {rankingLoading ? (
-                  <div className="flex-1 flex items-center justify-center py-8">
-                    <Text className="text-xs text-slate-500">正在加载排名...</Text>
-                  </div>
-               ) : topRankings.length > 0 ? (
-                 <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar -mx-1 px-1 overscroll-contain">
-                  <div className="flex flex-col gap-1">
-                    {topRankings.map((r) => (
-                      <div
-                        key={r.code}
-                        onClick={() => setMiniStock(r)}
-                        title="点击查看 K 线与模型分数"
-                        className="flex h-8 items-center gap-2 px-2 rounded-lg bg-slate-50/70 border border-slate-100/60 hover:bg-blue-50/40 transition-colors whitespace-nowrap overflow-hidden cursor-pointer"
-                      >
-                        <span className={clsx(
-                          'w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold shrink-0',
-                          r.rank <= 3 ? 'bg-rose-500 text-white' : 'bg-slate-200 text-slate-600',
-                        )}>
-                          {r.rank}
-                        </span>
-                        <Text className="text-xs font-bold text-slate-800 font-mono shrink-0">{r.code}</Text>
-                        <Text className="text-xs text-slate-600 truncate flex-1 min-w-0">{r.name || ''}</Text>
-                        <Text className="text-xs text-slate-400 truncate shrink-0 max-w-[80px]">{r.industry || ''}</Text>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <Text className={clsx('text-sm font-mono font-bold', r.score >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
-                            {r.score.toFixed(4)}
-                          </Text>
-                          {r.signal === 'buy' ? (
-                            <Text className="text-xs font-bold text-rose-500">↑</Text>
-                          ) : r.signal === 'sell' ? (
-                            <Text className="text-xs font-bold text-emerald-500">↓</Text>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col items-center justify-center py-8 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
-                  <TrendingUp size={16} className="text-slate-300 mb-2" />
-                  <Text className="text-xs text-slate-500 font-bold">执行单日推理后显示排名</Text>
-                </div>
-              )}
-           </div>
-
-            <div className="glass-panel rounded-2xl p-4 border border-slate-100/50 flex items-center gap-3 shrink-0">
-               <RefreshCw size={14} className="text-blue-500 shrink-0" />
-               <div className="min-w-0 flex-1">
-                 <Text className="text-xs font-bold text-slate-700 block leading-tight">每日自动补全</Text>
-                 <Text className="text-xs text-slate-400 block leading-tight mt-0.5 truncate">
-                   工作日 06:00–16:30 每 30 分钟补齐默认模型缺口
-                 </Text>
-               </div>
-               {isDefault ? (
-                 <Tag color="blue" className="m-0 rounded-full text-[10px] font-bold shrink-0">默认模型已纳入</Tag>
-               ) : (
-                 <Tag className="m-0 rounded-full text-[10px] font-bold shrink-0">设为默认后生效</Tag>
-               )}
+        {/* 核心大卡：5 列等宽居中截面信号排行榜 */}
+        <section className="flex min-h-[380px] flex-1 flex-col overflow-hidden rounded-[22px] border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-slate-400">
+                  Signal ranking
+                </span>
+                {rankingResult && (
+                  <span className="rounded-md border border-indigo-100 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-600">
+                    {rankingResult.target_date} · 共 {rankingResult.rankings.length} 只
+                  </span>
+                )}
+              </div>
+              <h2 className="m-0 mt-1 text-base font-black tracking-tight text-slate-800">
+                截面信号排行榜
+                <span className="ml-2 text-xs font-medium text-slate-400">展示前 200 · 点击查看 K 线与模型打分</span>
+              </h2>
             </div>
-         </div>
-       </div>
 
-        {/* 点排名行 → 精简版个股终端：只保留 K 线 + 该 run 模型的分数副图，
-            分数锁定跑出这个排名的模型，并在 K 线上标出 run 的基准日 */}
-        <StockMiniTerminalModal
-          open={!!miniStock}
-          onClose={() => setMiniStock(null)}
-          symbol={miniStock?.code ?? ''}
-          name={miniStock?.name}
-          modelId={rankingResult?.model_id}
-          asOfDate={rankingResult?.inference_date}
-        />
-     </div>
-   );
- };
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 transition-colors focus-within:border-indigo-400 focus-within:bg-white">
+                <Search size={13} className="shrink-0 text-slate-400" />
+                <input
+                  type="text"
+                  value={rankingKeyword}
+                  onChange={(e) => setRankingKeyword(e.target.value)}
+                  placeholder="筛选代码 / 名称 / 行业"
+                  className="w-40 !border-0 !bg-transparent !p-0 !shadow-none !ring-0 text-xs font-semibold text-slate-700 placeholder:text-slate-400 focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {rankingLoading ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Spin tip="正在加载推理排名…" />
+            </div>
+          ) : topRankings.length > 0 ? (
+            <div className="custom-scrollbar flex-1 min-h-0 overflow-y-auto overscroll-contain">
+              {/* 5 列等宽居中吸顶表头 */}
+              <div className="sticky top-0 z-10 mb-1.5 grid grid-cols-5 items-center gap-2 bg-white px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <span>排名</span>
+                <span>代码</span>
+                <span>名称</span>
+                <span>行业</span>
+                <span>模型得分</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {topRankings.map((r) => (
+                  <div
+                    key={r.code}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setMiniStock(r)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setMiniStock(r);
+                      }
+                    }}
+                    title="点击查看 K 线与模型分数"
+                    className="grid cursor-pointer grid-cols-5 items-center gap-2 overflow-hidden whitespace-nowrap rounded-xl border border-slate-100 bg-[#f6f8fa] px-3 py-2 text-center transition-colors hover:border-indigo-200 hover:bg-indigo-50/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
+                  >
+                    <div className="flex justify-center">
+                      <span
+                        className={clsx(
+                          'inline-flex h-6 w-8 items-center justify-center rounded-md border font-mono text-[11px] font-black',
+                          r.rank <= 3
+                            ? 'border-red-200 bg-red-50 text-red-700'
+                            : r.rank <= 10
+                              ? 'border-indigo-200 bg-indigo-50 text-indigo-600'
+                              : 'border-slate-200 bg-white text-slate-600'
+                        )}
+                      >
+                        {r.rank}
+                      </span>
+                    </div>
+                    <span className="truncate font-mono text-xs font-bold text-slate-800">{r.code}</span>
+                    <span className="truncate text-xs font-semibold text-slate-700">
+                      {r.name || '—'}
+                    </span>
+                    <div className="flex justify-center overflow-hidden">
+                      <span className="inline-block max-w-full truncate rounded-md border border-slate-200/80 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500">
+                        {r.industry || '—'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span
+                        className={clsx(
+                          'font-mono text-sm font-bold',
+                          r.score >= 0 ? 'text-red-600' : 'text-emerald-600'
+                        )}
+                      >
+                        {r.score.toFixed(4)}
+                      </span>
+                      {r.signal === 'buy' ? (
+                        <span className="text-xs font-black text-red-600">↑</span>
+                      ) : r.signal === 'sell' ? (
+                        <span className="text-xs font-black text-emerald-600">↓</span>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 py-10">
+              <TrendingUp size={22} className="mb-2 text-slate-300" />
+              <div className="text-xs font-bold text-slate-500">
+                {rankingKeyword.trim() ? '没有匹配的标的' : '在左侧发射台执行单日推理后，这里将实时呈现截面排行榜'}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-400">支持点击任意标的查看 K 线与历史模型打分</div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* 点排名行 → 精简版个股终端弹窗 */}
+      <StockMiniTerminalModal
+        open={!!miniStock}
+        onClose={() => setMiniStock(null)}
+        symbol={miniStock?.code ?? ''}
+        name={miniStock?.name}
+        modelId={rankingResult?.model_id}
+        asOfDate={rankingResult?.inference_date}
+      />
+    </div>
+  );
+};
 
 
 export const MetricCard: React.FC<{ label: string; value: any; digits?: number; color?: string; isLarge?: boolean }> = ({
@@ -1598,7 +1856,7 @@ export const RollingRetrainPanel: React.FC<{
     <div className="space-y-4 pt-6 pb-2">
       <div className="flex gap-4 px-1">
         <div className="glass-panel flex-1 rounded-2xl p-4 border border-slate-100/50 flex items-center gap-3">
-          <div className="bg-blue-500/10 p-2.5 rounded-xl text-blue-500">
+          <div className="bg-indigo-500/10 p-2.5 rounded-xl text-indigo-500">
             <RefreshCw size={20} />
           </div>
           <div>

@@ -78,27 +78,45 @@ def _normalize_pool_ref(universe: str) -> str:
     return f"pool:{u}"
 
 
-def _universe_is_valid(universe: str) -> bool:
+def _universe_is_valid(
+    universe: str,
+    *,
+    tenant_id: str | None = None,
+    user_id: str | None = None,
+) -> bool:
     if universe in _VALID_CN_UNIVERSES:
         return True
     try:
         from backend.shared.stock_pool.resolver import resolve_pool_sync
 
-        snap = resolve_pool_sync(_normalize_pool_ref(universe))
+        snap = resolve_pool_sync(
+            _normalize_pool_ref(universe),
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
         return bool(snap.unfiltered or snap.symbols)
     except Exception:
         return False
 
 
-def _resolve_custom_pool_instruments(universe: str) -> list[str] | None:
-    """非内置 code 时尝试全局股票池解析；内置池返回 None 走原逻辑。"""
+def _resolve_custom_pool_instruments(
+    universe: str,
+    *,
+    tenant_id: str | None = None,
+    user_id: str | None = None,
+) -> list[str] | None:
+    """非内置 code 时尝试全局/租户股票池解析；内置池返回 None 走原逻辑。"""
     if universe in _VALID_CN_UNIVERSES:
         return None
     try:
         from backend.shared.stock_pool.resolver import resolve_pool_sync
         from backend.shared.stock_utils import StockCodeUtil
 
-        snap = resolve_pool_sync(_normalize_pool_ref(universe))
+        snap = resolve_pool_sync(
+            _normalize_pool_ref(universe),
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
         if snap.unfiltered:
             return None
         if not snap.symbols:
@@ -115,68 +133,22 @@ _backtest_processes: dict[str, subprocess.Popen] = {}
 _backtest_cancelled: set[str] = set()
 
 
-async def _fetch_profile_llm_config(user_id: str, tenant_id: str):
-    """读取用户个人中心「AI 服务配置」（Profile 的 api_key/llm_base_url/llm_model）。
+async def _fetch_profile_llm_config(user_id: str, tenant_id: str = "default"):
+    """读取用户个人中心「AI 服务配置」（委托给统一解析器）。"""
+    from backend.services.engine.alpha_agent.llm_client import fetch_profile_llm_config
 
-    与 AI-IDE 共享同一份凭证。无有效 Key 返回 None。
-    """
+    return await fetch_profile_llm_config(user_id, tenant_id)
+
+
+async def _resolve_effective_llm_config(
+    user_id: str | None = None, tenant_id: str = "default"
+):
+    """以用户设置为准：优先当前用户 Profile 的「AI 服务配置」，环境变量仅作兜底。"""
     from backend.services.engine.alpha_agent.llm_client import (
-        LLMConfig,
-        _is_placeholder,
-        parse_extra_headers,
+        resolve_effective_llm_config,
     )
 
-    try:
-        from backend.shared.auth import get_internal_call_secret
-
-        gateway = os.getenv("INTERNAL_API_GATEWAY_URL") or "http://127.0.0.1:8000"
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(
-                f"{gateway}/api/v1/profiles/{user_id}",
-                headers={
-                    "X-Internal-Call": get_internal_call_secret(),
-                    "X-User-Id": user_id,
-                    "X-Tenant-Id": tenant_id,
-                },
-            )
-        if resp.status_code != 200:
-            logger.warning("[alpha-agent] fetch profile %s llm config: http %s", user_id, resp.status_code)
-            return None
-        data = resp.json().get("data", {})
-        key = (data.get("api_key") or "").strip()
-        if not key or _is_placeholder(key):
-            return None
-        base = (data.get("llm_base_url") or "").strip()
-        model = (data.get("llm_model") or "").strip()
-        # 以用户设置为准：base/model 缺失视为未配置，回退 env 兜底
-        if not base or not model:
-            return None
-        base = base.rstrip("/")
-        # DeepSeek 等 Anthropic 兼容端点（.../anthropic）走 Anthropic 协议
-        protocol = "anthropic" if "/anthropic" in base or model.lower().startswith("astron") else "openai"
-        # OpenAI 兼容端点统一保留 /v1（实际调用/RD-Agent 子进程都按 {base}/chat/completions 拼接）
-        if protocol == "openai" and not base.endswith("/v1"):
-            base += "/v1"
-        headers = parse_extra_headers(data.get("llm_extra_headers"))
-        return LLMConfig(
-            api_key=key, base_url=base, model=model, protocol=protocol, headers=headers
-        )
-    except Exception:
-        logger.exception("[alpha-agent] fetch profile llm config failed")
-        return None
-
-
-async def _resolve_effective_llm_config(user_id: str, tenant_id: str):
-    """以用户设置为准：优先当前用户 Profile 的「AI 服务配置」，环境变量仅作兜底。"""
-    from backend.services.engine.alpha_agent.llm_client import resolve_llm_config
-
-    cfg = await _fetch_profile_llm_config(user_id, tenant_id)
-    if cfg is not None:
-        return cfg, "user_profile"
-    cfg = resolve_llm_config()
-    if cfg is not None:
-        return cfg, "env"
-    return None, "none"
+    return await resolve_effective_llm_config(user_id, tenant_id)
 
 
 class FactorBacktestCancelled(RuntimeError):
@@ -338,6 +310,7 @@ async def start_evolution(
     try:
         task_id = await launcher.start_evolution(
             auth_user_id,
+            tenant_id=auth_tenant_id,
             market=market,
             universe=universe,
             loop_n=loop_n,
@@ -468,30 +441,118 @@ async def list_tasks(
 @router.get("/factors")
 async def list_factors(
     request: Request,
-    user_id: str | None = Query(None, description="已废弃：身份取自 JWT，仅用于防伪校验"),
+    user_id: str | None = Query(
+        None, description="已废弃：身份取自 JWT，仅用于防伪校验"
+    ),
     market: str | None = Query(None, description="按市场过滤"),
     universe: str | None = Query(None, description="按股票池过滤"),
-    status: str | None = Query(None, description="按状态过滤: pending/backtesting/completed/failed"),
+    status: str | None = Query(
+        None, description="按状态过滤: pending/backtesting/completed/failed"
+    ),
     limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    search: str | None = Query(None, max_length=200),
+    quality: str | None = Query(None, pattern="^(high|medium|low)$"),
+    archived: bool = Query(False, description="仅查看本人已归档因子"),
 ):
-    """列出当前用户已生成的因子"""
+    """列出当前用户已生成的因子（支持服务端分页、搜索、质量筛选与归档视图）"""
     auth_user_id, auth_tenant_id = get_authenticated_identity(request)
     assert_identity_not_spoofed(
         auth_user_id=auth_user_id,
         auth_tenant_id=auth_tenant_id,
         provided_user_id=user_id,
     )
-    factors = await persistence.list_factors(
-        user_id=auth_user_id, status=status, market=market, universe=universe, limit=limit,
+    page = await persistence.factor_page(
+        user_id=auth_user_id,
+        tenant_id=auth_tenant_id,
+        status=status,
+        market=market,
+        universe=universe,
+        limit=limit,
+        offset=offset,
+        search=search,
+        quality=quality,
+        archived=archived,
     )
-    return {"code": 200, "data": {"factors": factors, "total": len(factors)}}
+    factors = await _decorate_factor_rows(
+        page["factors"], tenant_id=auth_tenant_id, user_id=auth_user_id
+    )
+    return {"code": 200, "data": {**page, "factors": factors}}
+
+
+async def _decorate_factor_rows(
+    rows: list[dict], *, tenant_id: str, user_id: str
+) -> list[dict]:
+    """Add maturity and six-dimensional tags from current owner's evidence."""
+    from backend.services.engine.alpha_agent.factor_jobs import (
+        AlphaFactorJobPersistence,
+    )
+    from backend.shared.factor_lifecycle import (
+        MATURITY_UNKNOWN,
+        STATE_OBSERVING,
+        lifecycle_view,
+        redact_blind_readings,
+    )
+    from backend.shared.factor_tags import derive_tags
+    from backend.shared.utc_datetime import to_utc_iso, utc_now
+
+    factor_ids = [str(row.get("factor_id") or "") for row in rows]
+    factor_ids = [factor_id for factor_id in factor_ids if factor_id]
+    jobs = AlphaFactorJobPersistence()
+    first_completed: dict[str, datetime] = {}
+    ledger_degraded = False
+    try:
+        first_completed = await jobs.first_completed_backtest_at(
+            factor_ids, tenant_id=tenant_id, user_id=user_id
+        )
+    except Exception:
+        ledger_degraded = True
+        logger.warning("因子成熟度 run 证据查询失败，按盲窗口径隐藏读数", exc_info=True)
+    active_validations: set[str] = set()
+    try:
+        active_validations = await jobs.active_validation_factor_ids(
+            factor_ids, tenant_id=tenant_id, user_id=user_id
+        )
+    except Exception:
+        logger.warning("活跃验证状态查询失败", exc_info=True)
+
+    now = utc_now()
+    decorated: list[dict] = []
+    for row in rows:
+        item = dict(row)
+        factor_id = str(item.get("factor_id") or "")
+        lifecycle = lifecycle_view(
+            item,
+            first_completed_run_at=first_completed.get(factor_id),
+            now=now,
+            has_active_validation=factor_id in active_validations,
+        )
+        if ledger_degraded or lifecycle["state"] == STATE_OBSERVING:
+            metadata = item.get("metadata")
+            item["metadata"] = redact_blind_readings(metadata)
+            lifecycle["last_eval"] = None
+        item.pop("tenant_id", None)
+        item.pop("user_id", None)
+        item["lifecycle"] = lifecycle
+        item["tags"] = derive_tags(
+            item, maturity=(lifecycle.get("maturity") or MATURITY_UNKNOWN)
+        )
+        for field in ("created_at", "updated_at", "archived_at"):
+            if isinstance(item.get(field), datetime):
+                item[field] = to_utc_iso(item[field])
+        decorated.append(item)
+    return decorated
 
 
 @router.get("/factors/{factor_id}")
 async def get_factor(factor_id: str, request: Request):
     """获取单个因子详情"""
     factor = await _require_owned_factor(factor_id, request)
-    return {"code": 200, "data": factor}
+    auth_user_id, auth_tenant_id = get_authenticated_identity(request)
+    decorated = await _decorate_factor_rows(
+        [factor], tenant_id=auth_tenant_id, user_id=auth_user_id
+    )
+    return {"code": 200, "data": decorated[0]}
 
 
 def _resolve_factory_manifest() -> Path:
@@ -909,16 +970,10 @@ async def get_universes(request: Request):
 async def get_llm_config(request: Request):
     """返回当前生效的 LLM 配置状态（不回显完整 key）。
 
-    优先级：服务器环境变量 > 当前用户个人中心的 AI 服务配置。
+    优先级：当前用户个人中心「AI 服务配置」 > 服务器环境变量。
     """
-    from backend.services.engine.alpha_agent.llm_client import resolve_llm_config
-
     auth_user_id, auth_tenant_id = get_authenticated_identity(request)
-    cfg = await _fetch_profile_llm_config(auth_user_id, auth_tenant_id)
-    source = "user_profile"
-    if cfg is None:
-        cfg = resolve_llm_config()
-        source = "env"
+    cfg, source = await _resolve_effective_llm_config(auth_user_id, auth_tenant_id)
     if cfg is None:
         return {
             "code": 200,
@@ -2281,7 +2336,11 @@ def _vectorized_daily_spearman_ic(
 
 
 def _resolve_instruments_for_universe(
-    market_upper: str, universe: str
+    market_upper: str,
+    universe: str,
+    *,
+    tenant_id: str | None = None,
+    user_id: str | None = None,
 ) -> list[str] | str:
     """返回 Qlib instruments 选择。
 
@@ -2292,7 +2351,9 @@ def _resolve_instruments_for_universe(
     from qlib.data import D
 
     if market_upper == "CN":
-        custom = _resolve_custom_pool_instruments(universe)
+        custom = _resolve_custom_pool_instruments(
+            universe, tenant_id=tenant_id, user_id=user_id
+        )
         if custom is not None:
             return custom
         if universe in _QLIB_NATIVE_UNIVERSES:
@@ -2774,6 +2835,85 @@ def _resolve_factor_h5_path_for_market(market: str) -> str | None:
         if Path(p).exists():
             return p
     return None
+
+
+def _resolve_factor_panel_path_for_market(
+    market: str,
+    *,
+    factor_code: str | None = None,
+    datasets: object = None,
+) -> str | None:
+    """解析函数式因子回测可用的公共 Parquet 面板路径（按市场隔离 + 文件锁防并发覆写）。
+
+    优先复用白名单目录下已有的 parquet；若仅存在 H5 缓存则按需原子转换为
+    `/data/quantdb/.panel_cache/<market>.parquet` 供沙箱只读挂载。
+    """
+    del factor_code, datasets
+    safe_market = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in (market or "a_share"))
+    filename = "daily_pv_all.parquet" if safe_market == "a_share" else f"daily_pv_{safe_market}.parquet"
+    parquet_candidates = [
+        Path("/data/quantdb/.panel_cache") / filename,
+        Path("/data/mining_cache/panels") / filename,
+    ]
+    if safe_market == "a_share":
+        parquet_candidates.extend(
+            [
+                Path("/app/alphaagent/scenarios/qlib/experiment/factor_data_template/daily_pv_all.parquet"),
+                Path("/app/db/cn_data/daily_pv.parquet"),
+            ]
+        )
+    h5_path_str = _resolve_factor_h5_path_for_market(market)
+    h5_mtime = Path(h5_path_str).stat().st_mtime if h5_path_str else 0.0
+    for candidate in parquet_candidates:
+        if candidate.is_file() and candidate.stat().st_mtime >= h5_mtime:
+            return str(candidate)
+    if not h5_path_str:
+        return None
+    target = Path("/data/quantdb/.panel_cache") / filename
+    lock_fh = None
+    tmp: Path | None = None
+    try:
+        import uuid
+        import pandas as pd
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            import fcntl
+
+            lock_fh = open(str(target) + ".lock", "w")
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        except ImportError:
+            lock_fh = None
+
+        if target.is_file() and target.stat().st_mtime >= h5_mtime:
+            return str(target)
+
+        tmp = target.with_name(f"{target.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.parquet.tmp")
+        df = pd.read_hdf(h5_path_str)
+        df.to_parquet(tmp)
+        os.replace(tmp, target)
+        tmp = None
+        return str(target)
+    except Exception as exc:
+        logger.warning("Failed to build parquet panel cache from %s: %s", h5_path_str, exc)
+        return None
+    finally:
+        if tmp is not None and tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        if lock_fh is not None:
+            try:
+                import fcntl
+
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
+            try:
+                lock_fh.close()
+            except Exception:
+                pass
 
 
 async def _run_lightweight_backtest(

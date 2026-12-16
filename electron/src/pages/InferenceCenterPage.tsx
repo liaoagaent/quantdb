@@ -41,6 +41,7 @@ import { StockForecastChart } from '../features/inference-center/components/Stoc
 import { ModelScoreCurveGrid } from '../features/inference-center/components/ModelScoreCurveGrid';
 import { FeatureDriversPanel } from '../features/inference-center/components/FeatureDriversPanel';
 import { InferenceHistoryPanel } from '../components/inference/InferenceHistoryPanel';
+import { TradingShell, TradingMain } from '../components/layout/TradingShell';
 import { useAppSelector } from '../store';
 import { selectCurrentMarket } from '../store/slices/uiSlice';
 import { getMarketConfig } from '../config/marketConfig';
@@ -525,268 +526,263 @@ export const InferenceCenterPage: React.FC = () => {
     handleRunSingleStockInference(normalized);
   };
 
+  const statusLabel = inferenceRunning
+    ? '推理执行中'
+    : inferencePrecheck?.passed
+      ? '环境就绪'
+      : inferencePrecheck
+        ? '预检阻断'
+        : '等待模型';
+
+  const statusDotClass = inferenceRunning
+    ? 'bg-amber-400 animate-pulse'
+    : inferencePrecheck?.passed
+      ? 'bg-emerald-500'
+      : inferencePrecheck
+        ? 'bg-red-500'
+        : 'bg-slate-300';
+
+  const handleClearPool = () => {
+    setInferPoolRef(null);
+    setInferPoolName('');
+    setInferPoolId(null);
+  };
+
   return (
-    <div className="w-full h-full bg-[#f8fafc] p-6 flex flex-col overflow-hidden box-border select-none" style={{ fontFamily: "'Microsoft YaHei', '微软雅黑', 'PingFang SC', 'Hiragino Sans GB', sans-serif" }}>
-      {/* 顶部主切换栏 */}
-      <div className="flex items-center justify-between bg-white border border-gray-200 rounded-2xl px-6 h-[68px] mb-4 shadow-2xs shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-blue-200">
-            <Cpu className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-black text-slate-800 m-0 tracking-tight">模型推理中心</h1>
-              <Tag color="blue" className="rounded-full text-xs font-bold border-0 px-2 py-0">
-                {marketConfig.label}市场
-              </Tag>
+    <TradingShell>
+      <div className="flex h-full w-full flex-col overflow-hidden select-none">
+        {/* 紧凑单行顶栏（三段式：对齐企业版布局 + 浅色 slate/indigo 规范） */}
+        <header className="flex h-[68px] shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-6">
+          {/* 左：标题与市场标识 */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-100 bg-indigo-50 text-indigo-600">
+              <Cpu size={17} />
             </div>
-            <p className="text-xs text-slate-700 m-0">生产级截面批量打分 · 单标的特征归因与共识走势预测</p>
-          </div>
-        </div>
-
-        {/* 顶部一级模式切换 */}
-        <div className="flex items-center bg-slate-100/80 p-1 rounded-xl border border-slate-200/60">
-          <button
-            type="button"
-            onClick={() => setTopTab('cross-section')}
-            className={clsx(
-              'flex items-center gap-2 px-5 py-1.5 rounded-lg text-xs font-bold transition-all',
-              topTab === 'cross-section'
-                ? 'bg-white text-blue-600 shadow-sm border border-slate-200/50'
-                : 'text-slate-700 hover:text-slate-900'
-            )}
-          >
-            <LayoutGrid size={14} />
-            市场截面推理
-          </button>
-          <button
-            type="button"
-            onClick={() => setTopTab('individual')}
-            className={clsx(
-              'flex items-center gap-2 px-5 py-1.5 rounded-lg text-xs font-bold transition-all',
-              topTab === 'individual'
-                ? 'bg-white text-blue-600 shadow-sm border border-slate-200/50'
-                : 'text-slate-700 hover:text-slate-900'
-            )}
-          >
-            <TrendingUp size={14} />
-            个股推理中心
-          </button>
-        </div>
-      </div>
-
-      {/* ================= 模式 1：市场截面推理 ================= */}
-      {topTab === 'cross-section' && (
-        <div className="flex-1 min-h-0 bg-white border border-gray-200 shadow-sm rounded-[28px] flex flex-col overflow-hidden">
-          {/* 模型选择与二级导航 Bar（含股票池；整体下移 30px） */}
-          <div className="px-6 h-[68px] border-b border-gray-200 bg-slate-50/50 flex flex-wrap items-center justify-between gap-4 shrink-0 mt-[30px]">
-            {/* 模型选择 */}
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5 whitespace-nowrap">
-                <Database size={14} className="text-blue-600" />
-                当前推理模型
-              </span>
-              <div className="flex items-center bg-white border border-slate-200 rounded-xl px-2 h-9 shadow-sm">
-                <Select
-                  value={selectedModelId || undefined}
-                  placeholder={modelsLoading ? '加载中…' : `暂无${marketConfig.label}模型`}
-                  onChange={setSelectedModelId}
-                  loading={modelsLoading}
-                  allowClear={false}
-                  notFoundContent={modelsLoading ? <Spin size="small" /> : `当前市场暂无可用模型`}
-                  variant="borderless"
-                  className="!w-80 [&_.ant-select-selection-item]:text-[13px] [&_.ant-select-selection-item]:font-bold [&_.ant-select-selection-item]:text-slate-800"
-                  options={registeredModels.map((m) => ({
-                    value: m.model_id,
-                    label: (
-                      <div className="flex items-center justify-between text-[13px]">
-                        <span className="font-semibold truncate">{modelDisplayName(m)}</span>
-                        {m.is_default && (
-                          <Tag color="gold" className="!mr-0 text-xs">默认</Tag>
-                        )}
-                      </div>
-                    ),
-                  }))}
-                />
+            <div>
+              <div className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.22em] text-slate-400">
+                <span>Inference engine</span>
+                <span className="h-px w-5 bg-slate-200" />
+                <span>{currentMarket.toUpperCase()}</span>
               </div>
-              {selectedModel && (
-                <div className="flex items-center gap-2">
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 h-9 flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="text-xs font-bold text-slate-700">架构</span>
-                    <span className="text-[13px] font-black text-slate-900 font-mono">{extractModelType(selectedModel)}</span>
+              <div className="flex items-center gap-2">
+                <h1 className="m-0 text-[17px] font-black leading-tight tracking-tight text-slate-800">
+                  模型推理中心
+                </h1>
+                <span className="rounded-md border border-indigo-100 bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-600">
+                  {marketConfig.label}截面
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* 中：一体化分段模式切换 */}
+          <div className="flex items-center rounded-xl border border-slate-200/80 bg-slate-100/80 p-1">
+            <button
+              type="button"
+              onClick={() => { setTopTab('cross-section'); setCrossSectionMode('single'); }}
+              className={clsx(
+                'flex items-center gap-2 rounded-lg px-4 py-1.5 text-[12px] font-bold transition-all',
+                topTab === 'cross-section' && crossSectionMode === 'single'
+                  ? 'bg-white text-indigo-600 shadow-sm ring-1 ring-slate-200/70'
+                  : 'text-slate-500 hover:text-slate-800'
+              )}
+            >
+              <Play size={13} fill={topTab === 'cross-section' && crossSectionMode === 'single' ? 'currentColor' : 'none'} />
+              单日推理
+              {inferenceRunning && <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setTopTab('cross-section'); setCrossSectionMode('history'); }}
+              className={clsx(
+                'flex items-center gap-2 rounded-lg px-4 py-1.5 text-[12px] font-bold transition-all',
+                topTab === 'cross-section' && crossSectionMode === 'history'
+                  ? 'bg-white text-indigo-600 shadow-sm ring-1 ring-slate-200/70'
+                  : 'text-slate-500 hover:text-slate-800'
+              )}
+            >
+              <History size={13} />
+              推理历史
+            </button>
+            <button
+              type="button"
+              onClick={() => setTopTab('individual')}
+              className={clsx(
+                'flex items-center gap-2 rounded-lg px-4 py-1.5 text-[12px] font-bold transition-all',
+                topTab === 'individual'
+                  ? 'bg-white text-indigo-600 shadow-sm ring-1 ring-slate-200/70'
+                  : 'text-slate-500 hover:text-slate-800'
+              )}
+            >
+              <TrendingUp size={13} />
+              个股推理
+            </button>
+          </div>
+
+          {/* 右：状态胶囊 + 快捷跳转按钮 */}
+          <div className="flex items-center gap-2 text-[12px] font-semibold">
+            <div className="hidden items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-slate-600 md:flex">
+              <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
+              <span>{statusLabel}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/model-training')}
+              className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 lg:inline-flex"
+            >
+              <Sparkles size={13} />
+              模型训练
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/model-registry')}
+              className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-600 lg:inline-flex"
+            >
+              <Database size={13} />
+              模型仓库
+            </button>
+          </div>
+        </header>
+
+        {/* 全宽点阵主画布 */}
+        <TradingMain>
+          <div
+            className={clsx(
+              'custom-scrollbar h-full p-5',
+              topTab === 'cross-section' && crossSectionMode === 'single'
+                ? 'overflow-y-auto xl:overflow-hidden'
+                : topTab === 'individual'
+                  ? 'overflow-hidden'
+                  : 'overflow-y-auto pb-12'
+            )}
+          >
+            {/* ================= 模式 1：市场截面推理 ================= */}
+            {topTab === 'cross-section' && (
+              modelsLoading ? (
+                <div className="flex h-full min-h-[320px] items-center justify-center rounded-[22px] border border-slate-200/80 bg-white">
+                  <Spin tip="正在加载推理模型…" />
+                </div>
+              ) : !selectedModel ? (
+                <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-4 rounded-[22px] border border-slate-200/80 bg-white px-6 text-center shadow-sm">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-100 bg-indigo-50 text-indigo-600">
+                    <Cpu size={22} />
                   </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 h-9 flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="text-xs font-bold text-slate-700">目标</span>
-                    <span className="text-[13px] font-black text-blue-700 font-mono">T+{horizonDays}</span>
-                  </div>
-                  {/* 单日推理股票池：仅裁信号范围，不进 pred.parquet */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!inferPoolRef) setInferPoolPickerOpen(true);
-                      else {
-                        setInferPoolRef(null);
-                        setInferPoolName('');
-                        setInferPoolId(null);
-                      }
-                    }}
-                    title={inferPoolRef ? `股票池: ${inferPoolName || inferPoolRef}（点击恢复全市场）` : '全市场（点击选择股票池）'}
-                    className={clsx(
-                      'border rounded-xl px-3 h-9 flex items-center gap-1.5 whitespace-nowrap transition-colors',
-                      inferPoolRef ? 'bg-blue-50 border-blue-300' : 'bg-slate-50 border-slate-200 hover:border-blue-200'
-                    )}
-                  >
-                    <Layers size={12} className={inferPoolRef ? 'text-blue-600' : 'text-slate-400'} />
-                    <span className="text-xs font-bold text-slate-700">股票池</span>
-                    <span className={clsx('text-[13px] font-black max-w-[160px] truncate', inferPoolRef ? 'text-blue-700' : 'text-slate-500')}>
-                      {inferPoolRef ? (inferPoolName || inferPoolRef) : '全市场'}
-                    </span>
-                  </button>
-                  {inferPoolRef && (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      <div className="space-y-1">
+                        <p className="m-0 text-sm font-black text-slate-800">
+                          当前市场暂无可用模型（{marketConfig.label}）
+                        </p>
+                        <p className="m-0 text-xs text-slate-400">
+                          请先在本市场训练/注册模型，或切换回已有模型的市场
+                        </p>
+                      </div>
+                    }
+                  />
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setInferPoolPickerOpen(true)}
-                      title="更换股票池"
-                      className="border border-blue-200 bg-white rounded-xl px-2 h-9 flex items-center whitespace-nowrap text-xs font-bold text-blue-600 hover:bg-blue-50 transition-colors"
+                      onClick={() => navigate('/model-training')}
+                      className="flex h-10 items-center gap-2 rounded-lg bg-indigo-600 px-5 text-[12px] font-bold text-white shadow-sm transition-colors hover:bg-indigo-700"
                     >
-                      更换
+                      去训练模型
                     </button>
-                  )}
-                  <div className={clsx(
-                    'border rounded-xl px-3 h-9 flex items-center whitespace-nowrap',
-                    selectedModel.is_default ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200'
-                  )}>
-                    {selectedModel.is_default ? (
-                      <span className="text-xs font-bold text-amber-600 flex items-center gap-1">
-                        <Star size={12} fill="currentColor" /> 默认生效
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-600">非默认模型</span>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate('/model-registry')}
+                      className="flex h-10 items-center rounded-lg border border-slate-200 bg-white px-5 text-[12px] font-bold text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-600"
+                    >
+                      模型仓库
+                    </button>
                   </div>
                 </div>
-              )}
-            </div>
-
-            {/* 子模式切换 */}
-            <div className="flex items-center gap-2">
-              <Button
-                size="small"
-                type={crossSectionMode === 'single' ? 'primary' : 'default'}
-                className={clsx('rounded-xl text-xs font-bold h-8 px-4', crossSectionMode === 'single' ? 'bg-blue-600 border-blue-600' : 'border-slate-200')}
-                onClick={() => setCrossSectionMode('single')}
-              >
-                单日推理
-              </Button>
-              <Button
-                size="small"
-                type={crossSectionMode === 'history' ? 'primary' : 'default'}
-                className={clsx('rounded-xl text-xs font-bold h-8 px-4', crossSectionMode === 'history' ? 'bg-indigo-600 border-indigo-600' : 'border-slate-200')}
-                onClick={() => setCrossSectionMode('history')}
-              >
-                推理历史
-              </Button>
-            </div>
-          </div>
-
-          {/* 截面主体展示区 */}
-          <div className="flex-1 min-h-0 p-6 overflow-y-auto custom-scrollbar">
-            {modelsLoading ? (
-              <div className="flex h-full items-center justify-center">
-                <Spin tip="正在加载推理模型…" />
-              </div>
-            ) : !selectedModel ? (
-              <div className="flex h-full flex-col items-center justify-center gap-4 text-center px-6">
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={
-                    <div className="space-y-1">
-                      <p className="text-sm font-bold text-slate-600 m-0">
-                        当前市场暂无可用模型（{marketConfig.label}）
-                      </p>
-                      <p className="text-xs text-slate-400 m-0">
-                        请先在本市场训练/注册模型，或切换回已有模型的市场
-                      </p>
-                    </div>
-                  }
+              ) : crossSectionMode === 'single' ? (
+                <InferenceCenterPanel
+                  model={selectedModel}
+                  registeredModels={registeredModels}
+                  modelsLoading={modelsLoading}
+                  onSelectModel={setSelectedModelId}
+                  marketLabel={marketConfig.label}
+                  inferenceDate={inferenceDate}
+                  onDateChange={setInferenceDate}
+                  targetDate={inferenceTargetDate}
+                  targetDateLoading={inferenceTargetLoading}
+                  horizonDays={horizonDays}
+                  running={inferenceRunning}
+                  onRun={handleRunCrossSectionInference}
+                  onRunAsDefault={handleSetDefaultModel}
+                  isDefault={selectedModel.is_default}
+                  defaultModel={registeredModels.find((m) => m.is_default) ?? null}
+                  lastRun={lastInferenceRun}
+                  history={inferenceHistory}
+                  historyLoading={inferenceHistoryLoading}
+                  latestInferenceRun={latestInferenceRun}
+                  latestInferenceRunLoading={latestInferenceRunLoading}
+                  precheck={inferencePrecheck}
+                  precheckLoading={inferencePrecheckLoading}
+                  onRefreshPrecheck={() => {
+                    if (selectedModel) {
+                      void loadPrecheck(selectedModel.model_id, inferenceDate?.format('YYYY-MM-DD'));
+                    }
+                  }}
+                  historyRunIdFilter={historyRunIdFilter}
+                  onHistoryRunIdFilterChange={setHistoryRunIdFilter}
+                  historyStatusFilter={historyStatusFilter}
+                  onHistoryStatusFilterChange={setHistoryStatusFilter}
+                  historyDateFilter={historyDateFilter}
+                  onHistoryDateFilterChange={setHistoryDateFilter}
+                  onDeleteHistory={handleDeleteHistory}
+                  inferPoolRef={inferPoolRef}
+                  inferPoolName={inferPoolName}
+                  onOpenPoolPicker={() => setInferPoolPickerOpen(true)}
+                  onClearPool={handleClearPool}
                 />
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="primary"
-                    className="rounded-xl font-bold text-xs"
-                    onClick={() => navigate('/model-training')}
-                  >
-                    去训练模型
-                  </Button>
-                  <Button
-                    className="rounded-xl font-bold text-xs"
-                    onClick={() => navigate('/model-hub')}
-                  >
-                    模型广场
-                  </Button>
-                </div>
-              </div>
-            ) : crossSectionMode === 'single' ? (
-              <InferenceCenterPanel
-                model={selectedModel}
-                inferenceDate={inferenceDate}
-                onDateChange={setInferenceDate}
-                targetDate={inferenceTargetDate}
-                targetDateLoading={inferenceTargetLoading}
-                horizonDays={horizonDays}
-                running={inferenceRunning}
-                onRun={handleRunCrossSectionInference}
-                onRunAsDefault={handleSetDefaultModel}
-                isDefault={selectedModel.is_default}
-                defaultModel={registeredModels.find((m) => m.is_default) ?? null}
-                lastRun={lastInferenceRun}
-                history={inferenceHistory}
-                historyLoading={inferenceHistoryLoading}
-                latestInferenceRun={latestInferenceRun}
-                latestInferenceRunLoading={latestInferenceRunLoading}
-                precheck={inferencePrecheck}
-                precheckLoading={inferencePrecheckLoading}
-                onRefreshPrecheck={() => {
-                  if (selectedModel) {
-                    void loadPrecheck(selectedModel.model_id, inferenceDate?.format('YYYY-MM-DD'));
-                  }
-                }}
-                historyRunIdFilter={historyRunIdFilter}
-                onHistoryRunIdFilterChange={setHistoryRunIdFilter}
-                historyStatusFilter={historyStatusFilter}
-                onHistoryStatusFilterChange={setHistoryStatusFilter}
-                historyDateFilter={historyDateFilter}
-                onHistoryDateFilterChange={setHistoryDateFilter}
-                onDeleteHistory={handleDeleteHistory}
-              />
-            ) : (
-              <InferenceHistoryPanel modelId={selectedModel.model_id} onDelete={handleDeleteHistory} />
-            )}
-            <StockPoolPickerModal
-              open={inferPoolPickerOpen}
-              onClose={() => setInferPoolPickerOpen(false)}
-              selectedPoolId={inferPoolId}
-              market={currentMarket}
-              title="推理股票池"
-              onSelect={(pool: StockPoolOption) => {
-                setInferPoolRef(`pool:${pool.code}`);
-                setInferPoolName(pool.name);
-                setInferPoolId(pool.pool_id);
-                setInferPoolPickerOpen(false);
-              }}
-            />
-          </div>
-        </div>
-      )}
+              ) : (
+                <div className="space-y-4">
+                  {/* 推理历史顶部紧凑模型切换条 */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-slate-200/80 bg-white px-5 py-3 shadow-sm">
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-bold text-slate-500">当前查看模型</span>
+                      <div className="rounded-lg border border-slate-200 bg-[#f6f8fa] px-2">
+                        <Select
+                          value={selectedModelId || undefined}
+                          onChange={setSelectedModelId}
+                          loading={modelsLoading}
+                          variant="borderless"
+                          className="!w-80 [&_.ant-select-selection-item]:!text-[13px] [&_.ant-select-selection-item]:!font-bold [&_.ant-select-selection-item]:!text-slate-800"
+                          options={registeredModels.map((m) => ({
+                            value: m.model_id,
+                            label: (
+                              <div className="flex items-center justify-between gap-2 text-[13px]">
+                                <span className="truncate font-semibold">{modelDisplayName(m)}</span>
+                                {m.is_default && (
+                                  <span className="rounded-md border border-indigo-100 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600">默认</span>
+                                )}
+                              </div>
+                            ),
+                          }))}
+                        />
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs text-slate-400">
+                      模型 ID：{selectedModel.model_id}
+                    </span>
+                  </div>
 
-      {/* ================= 模式 2：个股推理中心 ================= */}
-      {topTab === 'individual' && (
-        <div className="flex-1 min-h-0 bg-white border border-gray-200 shadow-sm rounded-[28px] flex overflow-hidden">
+                  <InferenceHistoryPanel modelId={selectedModel.model_id} onDelete={handleDeleteHistory} />
+                </div>
+              )
+            )}
+
+            {/* ================= 模式 2：个股推理中心 ================= */}
+            {topTab === 'individual' && (
+              <div className="flex h-full min-h-0 overflow-hidden rounded-[22px] border border-slate-200/80 bg-white shadow-sm">
           {/* 左侧：个股参数配置 */}
-          <div className="w-80 shrink-0 flex flex-col border-r border-gray-200 bg-white p-5 overflow-y-auto custom-scrollbar">
+          <div className="w-80 shrink-0 flex flex-col border-r border-slate-200 bg-white p-5 overflow-y-auto custom-scrollbar">
             <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4 px-1">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
+                <div className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
                   <Sliders className="w-4 h-4" />
                 </div>
                 <div>
@@ -801,10 +797,10 @@ export const InferenceCenterPage: React.FC = () => {
               {/* 目标个股 */}
               <div className="flex flex-col gap-1.5">
                 <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                  <Search className="w-3.5 h-3.5 text-blue-500" /> 目标代码
+                  <Search className="w-3.5 h-3.5 text-indigo-500" /> 目标代码
                 </span>
                 <div className="relative">
-                  <div className="flex items-center bg-slate-50/70 border border-slate-200 hover:border-blue-400 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-100 rounded-xl px-3 py-1.5 transition-all shadow-2xs">
+                  <div className="flex items-center bg-slate-50/70 border border-slate-200 hover:border-indigo-400 focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100 rounded-xl px-3 py-1.5 transition-all shadow-2xs">
                     <Input
                       variant="borderless"
                       placeholder="输入代码/名称搜索 (如 600036 或 茅台)"
@@ -825,7 +821,7 @@ export const InferenceCenterPage: React.FC = () => {
                       onKeyDown={(e) => {
                         if (e.key === 'Escape') setShowCodeSuggestions(false);
                       }}
-                      className="p-0 font-mono font-bold text-sm text-blue-600 focus:outline-none"
+                      className="p-0 font-mono font-bold text-sm text-indigo-600 focus:outline-none"
                       style={{ flex: 1, minWidth: 100, padding: 0 }}
                     />
                     <div className="flex items-center gap-1 pl-2 border-l border-slate-200 shrink-0">
@@ -844,12 +840,12 @@ export const InferenceCenterPage: React.FC = () => {
                           // 阻止 mousedown 抢先触发输入框 onBlur 提交
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleSelectSuggestion(s)}
-                          className="px-3 py-2 hover:bg-blue-50 cursor-pointer border-b border-slate-50 last:border-b-0 flex items-center justify-between gap-2"
+                          className="px-3 py-2 hover:bg-indigo-50 cursor-pointer border-b border-slate-50 last:border-b-0 flex items-center justify-between gap-2"
                         >
                           <span className="text-xs font-bold text-slate-700 truncate">
                             {s.name || s.code}
                           </span>
-                          <span className="text-[11px] font-mono text-blue-600 shrink-0">
+                          <span className="text-[11px] font-mono text-indigo-600 shrink-0">
                             {normalizeSymbol(s.symbol || `${s.market}${s.code}`)}
                           </span>
                         </div>
@@ -900,9 +896,9 @@ export const InferenceCenterPage: React.FC = () => {
               <div className="flex flex-col gap-1.5 flex-1 min-h-[220px]">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                    <Database className="w-3.5 h-3.5 text-purple-500" /> 模型选型
+                    <Database className="w-3.5 h-3.5 text-indigo-500" /> 模型选型
                     <Tooltip title={`勾选参与本次个股推理的模型，将同时执行推理（最多 ${MAX_CONSENSUS_MODELS} 个，首个为主模型）`}>
-                      <span className="ml-1 text-[10px] font-mono font-bold text-blue-600 bg-blue-50 px-1.5 py-0.2 rounded-md border border-blue-100 cursor-help">
+                      <span className="ml-1 text-[10px] font-mono font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.2 rounded-md border border-indigo-100 cursor-help">
                         {consensusModelIds.length}/{MAX_CONSENSUS_MODELS}
                       </span>
                     </Tooltip>
@@ -915,7 +911,7 @@ export const InferenceCenterPage: React.FC = () => {
                         onClick={() => setModelCategoryFilter(cat)}
                         className={clsx(
                           'px-2 py-0.5 rounded-md font-bold transition-all',
-                          modelCategoryFilter === cat ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-700 hover:text-slate-900'
+                          modelCategoryFilter === cat ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-700 hover:text-slate-900'
                         )}
                       >
                         {cat === 'all' ? '全部' : cat === 'dl' ? '深度' : '树模'}
@@ -959,17 +955,17 @@ export const InferenceCenterPage: React.FC = () => {
                         className={clsx(
                           'p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col gap-1',
                           isSelected
-                            ? 'bg-blue-50/80 border-blue-400 ring-2 ring-blue-100 shadow-xs'
+                            ? 'bg-indigo-50/80 border-indigo-400 ring-2 ring-indigo-100 shadow-xs'
                             : 'bg-white border-slate-300 hover:bg-slate-50 hover:border-slate-400'
                         )}
                       >
                         <div className="flex items-center justify-between">
-                          <span className={clsx('text-[13px] font-black truncate', isSelected ? 'text-blue-800' : 'text-slate-900')}>
+                          <span className={clsx('text-[13px] font-black truncate', isSelected ? 'text-indigo-800' : 'text-slate-900')}>
                             {m.modelName}
                           </span>
                           <span className="flex items-center gap-1 shrink-0">
                             {isMain && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-blue-600 text-white">主</span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-600 text-white">主</span>
                             )}
                             <span className="text-[10px] font-bold font-mono px-1.5 py-0.2 rounded bg-slate-100 border border-slate-300 text-slate-700">
                               {m.tag}
@@ -978,7 +974,7 @@ export const InferenceCenterPage: React.FC = () => {
                         </div>
                         <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
                           <span>{m.horizonDesc}</span>
-                          {isSelected && <CheckCircle2 size={12} className="text-blue-600 shrink-0" />}
+                          {isSelected && <CheckCircle2 size={12} className="text-indigo-600 shrink-0" />}
                         </div>
                       </div>
                     );
@@ -1001,7 +997,7 @@ export const InferenceCenterPage: React.FC = () => {
                   borderRadius: 12,
                   fontWeight: 800,
                   fontSize: 13,
-                  background: 'linear-gradient(135deg, #2563eb, #3b82f6)',
+                  background: '#4f46e5',
                   boxShadow: '0 4px 14px rgba(37, 99, 235, 0.28)',
                 }}
               >
@@ -1013,15 +1009,15 @@ export const InferenceCenterPage: React.FC = () => {
           </div>
 
           {/* 右侧：预测结果与图表 */}
-          <div className="flex-1 min-w-0 flex flex-col bg-gray-50/50 overflow-hidden">
+          <div className="flex-1 min-w-0 flex flex-col bg-slate-50/50 overflow-hidden">
             {prediction ? (
-              <div className="bg-white px-6 py-3.5 border-b border-gray-200 flex items-center justify-between shrink-0 z-10">
+              <div className="bg-white px-6 py-3.5 border-b border-slate-200 flex items-center justify-between shrink-0 z-10">
                 <div className="flex items-center gap-4">
                   <div className="flex items-center gap-2">
                     <span className="text-lg font-black text-slate-800 tracking-tight">
                       {prediction.stock_name}
                     </span>
-                    <span className="text-xs font-mono font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-100/80">
+                    <span className="text-xs font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-100/80">
                       {prediction.symbol}
                     </span>
                   </div>
@@ -1037,25 +1033,25 @@ export const InferenceCenterPage: React.FC = () => {
                 <div className="flex items-center gap-3">
                   <div className="flex items-center gap-1.5 text-xs text-slate-700 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
                     <span>模型信号分数:</span>
-                    <strong className={clsx('font-mono font-black', prediction.expected_return >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
+                    <strong className={clsx('font-mono font-black', prediction.expected_return >= 0 ? 'text-red-600' : 'text-emerald-600')}>
                       {prediction.predicted_score.toFixed(4)}
                     </strong>
                   </div>
-                  <div className="flex items-center gap-1.5 bg-rose-50/70 border border-rose-100 px-3 py-1 rounded-xl">
+                  <div className="flex items-center gap-1.5 bg-red-50/70 border border-red-100 px-3 py-1 rounded-xl">
                     <span className="text-[11px] text-slate-700 font-semibold">来源:</span>
-                    <span className="text-xs font-black font-mono text-rose-600">真实推理</span>
+                    <span className="text-xs font-black font-mono text-red-600">真实推理</span>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="bg-white px-6 py-4 border-b border-gray-200 flex items-center justify-between shrink-0 z-10">
+              <div className="bg-white px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 z-10">
                 <span className="text-sm text-slate-600 font-semibold">请在左侧选择标的并点击「开始个股推理」</span>
               </div>
             )}
 
             <div className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-hidden">
               {singleStockLoading && !prediction ? (
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-white rounded-2xl border border-gray-200 shadow-xs min-h-[300px]">
+                <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-white rounded-2xl border border-slate-200 shadow-xs min-h-[300px]">
                   <Spin size="large" />
                   <span className="text-xs font-semibold text-slate-600">正在接入真实推理引擎与行情...</span>
                 </div>
@@ -1067,7 +1063,7 @@ export const InferenceCenterPage: React.FC = () => {
                     </div>
                   )}
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 shrink-0" style={{ height: '360px', minHeight: '360px' }}>
-                    <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-200 shadow-xs flex flex-col overflow-hidden">
+                    <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col overflow-hidden">
                       <StockForecastChart
                         kline={kline}
                         forecast={prediction.forecast_curve}
@@ -1079,7 +1075,7 @@ export const InferenceCenterPage: React.FC = () => {
                       />
                     </div>
 
-                    <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-xs flex flex-col justify-between">
+                    <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
                       <div>
                         <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 mb-3">
                           <span className="text-xs font-bold text-slate-700">模型推理指标</span>
@@ -1088,12 +1084,12 @@ export const InferenceCenterPage: React.FC = () => {
 
                         <div className="p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200/80 mb-3 text-center">
                           <span className="text-[11px] text-slate-600 font-semibold block mb-0.5">模型信号分数</span>
-                          <span className={clsx('text-2xl font-black font-mono', prediction.expected_return >= 0 ? 'text-rose-600' : 'text-emerald-600')}>
+                          <span className={clsx('text-2xl font-black font-mono', prediction.expected_return >= 0 ? 'text-red-600' : 'text-emerald-600')}>
                             {prediction.predicted_score.toFixed(4)}
                           </span>
                         </div>
 
-                        <div className="p-3.5 bg-gradient-to-br from-slate-50 to-blue-50/30 rounded-2xl border border-slate-200/80">
+                        <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80">
                           <div className="flex items-center justify-between mb-2">
                             <span className="text-xs font-bold text-slate-700">分位数区间</span>
                             <Tooltip title={prediction.p10_return != null && prediction.p90_return != null ? '真实 LightGBM 分位回归结果，区间已按验证集校准。' : '当前注册模型未启用分位推理，因此不展示估算区间。'}>
@@ -1104,8 +1100,8 @@ export const InferenceCenterPage: React.FC = () => {
                             <>
                               <div className="grid grid-cols-3 gap-2 text-center">
                                 <div><div className="text-[10px] text-emerald-600">P10 下界</div><div className="font-mono text-xs font-bold text-emerald-700">{prediction.p10_return.toFixed(2)}%</div></div>
-                                <div><div className="text-[10px] text-blue-600">P50 中枢</div><div className="font-mono text-xs font-bold text-blue-700">{(prediction.p50_return ?? 0).toFixed(2)}%</div></div>
-                                <div><div className="text-[10px] text-rose-600">P90 上界</div><div className="font-mono text-xs font-bold text-rose-700">{prediction.p90_return.toFixed(2)}%</div></div>
+                                <div><div className="text-[10px] text-indigo-600">P50 中枢</div><div className="font-mono text-xs font-bold text-indigo-700">{(prediction.p50_return ?? 0).toFixed(2)}%</div></div>
+                                <div><div className="text-[10px] text-red-600">P90 上界</div><div className="font-mono text-xs font-bold text-red-700">{prediction.p90_return.toFixed(2)}%</div></div>
                               </div>
                               <p className="mt-2 text-[10px] text-slate-600 m-0">验证集校准覆盖率：{prediction.confidence > 0 ? `${(prediction.confidence * 100).toFixed(1)}%` : '—'}</p>
                             </>
@@ -1126,14 +1122,14 @@ export const InferenceCenterPage: React.FC = () => {
                       drivers_source，此前没有任何组件渲染它（FeatureDriversPanel 建好却无人引用），
                       等于后端的 SHAP 归因白算。此处接回。 */}
                   <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-2 gap-3 overflow-y-auto xl:overflow-hidden custom-scrollbar">
-                    <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden min-h-0">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden min-h-0">
                       <FeatureDriversPanel
                         drivers={prediction.drivers ?? []}
                         source={prediction.drivers_source}
                       />
                     </div>
 
-                    <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden min-h-0">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden min-h-0">
                       <ModelScoreCurveGrid
                         consensus={prediction.consensus}
                         consensusScore={prediction.consensus_score}
@@ -1145,7 +1141,7 @@ export const InferenceCenterPage: React.FC = () => {
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-white rounded-2xl border border-dashed border-gray-200 text-slate-600 min-h-[300px]">
+                <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-white rounded-2xl border border-dashed border-slate-200 text-slate-600 min-h-[300px]">
                   <Database size={28} className="opacity-30" />
                   <span className="text-xs font-semibold">请在左侧配置参数并点击「开始个股推理」查看多维量化分析</span>
                 </div>
@@ -1153,8 +1149,25 @@ export const InferenceCenterPage: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
-    </div>
+            )}
+          </div>
+        </TradingMain>
+      </div>
+
+      <StockPoolPickerModal
+        open={inferPoolPickerOpen}
+        onClose={() => setInferPoolPickerOpen(false)}
+        selectedPoolId={inferPoolId}
+        market={currentMarket}
+        title="推理股票池"
+        onSelect={(pool: StockPoolOption) => {
+          setInferPoolRef(`pool:${pool.code}`);
+          setInferPoolName(pool.name);
+          setInferPoolId(pool.pool_id);
+          setInferPoolPickerOpen(false);
+        }}
+      />
+    </TradingShell>
   );
 };
 

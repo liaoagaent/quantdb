@@ -42,7 +42,7 @@
 数据底座 -> 因子挖掘 -> 模型训练 -> 批量推理 -> 组合回测 -> 模拟交易 -> 生产监控
 ```
 
-支持 **A 股、港股、美股、期货与区块链** 五大市场，帮助研究者摆脱繁琐的数据清洗与代码拼装，让模型自动从 300+ 维特征中挖掘 Alpha 规律。
+支持 **A 股、港股、美股、期货** 四大市场（加密货币支持按需开启 `ENABLE_CRYPTO=true`），帮助研究者摆脱繁琐的数据清洗与代码拼装，让模型自动从 300+ 维特征中挖掘 Alpha 规律。
 
 **QuantBot 可以绑定微信、QQ、飞书等 IM 工具**——在手机上发一句话就能远程下达量化指令，选股、回测、复盘与研报结果直接回推聊天窗口，不必守在电脑前。
 
@@ -62,7 +62,8 @@
 
 | 模块分类           | 核心能力与技术亮点                                                                                                                                                                                     |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **QuantBot 全能机器人**（总入口） | • **对话式量化总入口**：自然语言完成取数、选股、回测、训练、推理、投研报告与模拟交易全流程，不用记接口与参数 • **📱 IM 远程指令**：可绑定 **微信 / 企业微信 / QQ / 飞书 / 钉钉** 等 17 类渠道，**在手机上直接远程下达指令**，结果与研报回推聊天窗口 • **量化技能池**：预置量化技能（投研报告 · 复盘 · 市场分析 · 选股 · 因子挖掘 · 训练/推理/回测 · 模拟交易 · 部署运维）一键导入并启用 • **深度接入平台**：直连 QuantDB / 引擎 / 交易服务，产出报告自动归档到「技能中心 → 报告档案」 |
+| **QuantBot 全能机器人**（总入口） | • **对话式量化总入口**：自然语言完成取数、选股、回测、训练、推理、投研报告与模拟交易全流程，不用记接口与参数 • **📱 IM 远程指令**：可绑定 **微信 / 企业微信 / QQ / 飞书 / 钉钉** 等 17 类渠道，**在手机上直接远程下达指令**，结果与研报回推聊天窗口 • **量化技能池**：预置量化技能（投研报告 · 复盘 · 市场分析 · 选股 · 因子挖掘 · 训练/推理/回测 · 模拟交易 · 部署运维）一键导入并启用 • **深度接入平台**：直连 QuantDB / 引擎 / 交易服务，产出报告自动归档到「报告中心」 |
+| **远程 MCP 服务** (`:8010`) | • **Streamable HTTP 协议**：基于 AK/SK 鉴权，将训练、推理、因子挖掘、回测等核心能力封装为标准 MCP 工具 • **无缝集成外部 AI 客户端**：可接入 Claude / Cursor / 自建 Agent 等外部智能体，业务真源仍在 `api` / `engine` |
 | **市场与数据**      | • 接入 QuantDB 数据中枢，内置 **300+ 维预计算特征**（L1/L2 微观结构与资金流） • 基于 **Parquet + DuckDB** 秒级列式存算，千万级行情秒级载入 • **7x24 RSS 舆情监控**：实时快讯流、事件实体自动匹配与利好/利空情绪量化                                                  |
 | **因子自主进化**     | • 集成微软 **RD-Agent (AutoAlpha 2.0)** 自动化因子进化体系 • **LLM 自主演化流水线**：自然语言假设 ➔ 因子公式合成 ➔ 遗传演化回测 ➔ 优选入库                                                                                               |
 | **13 种模型工场**   | • 覆盖经典树模型与深度学习：**LightGBM、XGBoost、CatBoost、GRU、LSTM、ALSTM、Transformer、TabNet、TCN、NativeTFT** 等 • 支持 **Stacking 多模型集成**（时序 OOF + Ridge 元学习器，经训练配置文件启用） • 算力调度：本地 Docker（CPU，有可用 NVIDIA 显卡自动挂载 GPU）或纳管 **自建 GPU 节点（AutoDL）** 远程训练 |
@@ -122,7 +123,7 @@ cd /opt/quantmind && sudo bash deploy/update.sh --force
 >
 > * 数据集：<https://www.modelscope.cn/datasets/qusong0627/LightGBM_Alpha300>
 >
-> * 部署完成后请到【管理后台】→【数据管理】点击【初始化数据】拉取，或按文档**解压到标准目录** `/opt/quantmind/data/quantdb/`（容器内通过 `./data:/data` 挂载读取 `/data/quantdb`），详见 [`docs/QuantDB_数据包解压指南.md`](docs/QuantDB_数据包解压指南.md)：
+> * 部署完成后请到【管理后台】→【数据管理】点击【初始化数据】拉取，数据将落盘至标准目录 `/opt/quantmind/data/quantdb/`（容器内通过 `./data:/data` 挂载读取 `/data/quantdb`），详见 [部署指南](docs/部署指南.md)：
 >
 >   ```bash
 >   # 推荐：部署完成后到【管理后台】→【数据管理】点击【初始化数据】自动拉取
@@ -250,7 +251,7 @@ QuantBot 是平台的**智能体总入口**：用一句自然语言就能跑完�
 | **📱 IM 远程下达指令** | 同一个机器人与技能池直接暴露到 **微信 / QQ / 飞书 / 钉钉** 等 17 类渠道，手机发一句话即远程执行（见下一节） |
 | **量化技能池** | 投研报告（多空辩论）· 每日复盘 · 市场分析 · 条件选股 · 股票推荐 · 因子挖掘 · 训练/推理/回测报告 · 模拟交易 · 部署运维等，一键导入 |
 | **附件与产物** | 支持上传 Excel/PDF/Word/图片等附件（共享卷）；生成的研报 MD/PDF 自动归档到 `data/reports/stock_reports/{市场}/{股票名}/` |
-| **报告档案浏览** | 「技能中心 → 报告档案」统一列出市场文件夹 → 股票名 → 报告，支持 PDF 内联预览、上传/移动/删除与新建文件夹 |
+| **报告档案浏览** | 「报告中心」统一列出市场文件夹 → 股票名 → 报告，支持 PDF 内联预览、上传/移动/删除与新建文件夹 |
 | **会话管理** | 多会话隔离、历史消息回填、会话重命名/删除，登录态自动续期 |
 
 > 一键初始化（导入技能池 + 广播到工作区并启用 + 写入量化人格）：
@@ -316,7 +317,7 @@ docker exec qwenpaw qwenpaw channels send
 
 ```bash
 git clone -b next https://quantmindai.cn/gitea/qusong0627/QuantMInd.git
-# 镜像：git clone -b next https://gitee.com/qusong0627/QuantMind.git
+# 镜像：git clone -b next https://gitee.com/qusong0627/quantmind.git
 ```
 
 已有仓库切换到开发预览分支：
@@ -342,11 +343,13 @@ npm run typecheck    # TypeScript 类型检查
 
 * **API 服务** (`:8000`)：用户认证、策略管理、数据平台、模型管理、新闻代理
 
-* **Engine 服务** (`:8001`)：Qlib 回测、AI 训练/推理、Alpha 因子挖掘、投研编排
+* **Engine 服务** (`:8001`)：Qlib 回测、AI 训练/推理、Alpha 因子挖掘、AI-IDE、报告归档
 
 * **Trade 服务** (`:8002`)：订单管理、持仓监控、模拟撮合、风控系统
 
 * **Stream 服务** (`:8003`)：实时行情接收、WebSocket 推送网关
+
+* **MCP 服务** (`:8010`)：远程 MCP（Streamable HTTP），AK/SK 鉴权，提供训练/推理/因子/回测的工具适配层
 
 ***
 
@@ -356,12 +359,11 @@ npm run typecheck    # TypeScript 类型检查
 quantmind/
 ├── backend/                  # FastAPI 后端微服务与 Qlib 引擎
 │   ├── main_oss.py           # 统一服务入口
-│   ├── services/             # api / engine / trade / stream 四大服务
+│   ├── services/             # api / engine / trade / stream / mcp 五大服务
 │   ├── shared/               # 跨服务共享模块 (DB/Redis/代码规范/日历)
 │   └── scripts/              # 数据同步与特征计算脚本
 ├── electron/                 # Electron + React + TypeScript 桌面/Web 前端
 ├── skills/                   # QuantBot 量化技能包（SKILL.md，经 quantbot_init.sh 导入）
-├── prompts/                  # QuantBot 快捷提示词库
 ├── config/qwenpaw/           # QuantBot 量化人格（SOUL / PROFILE / AGENTS）
 ├── deploy/                   # 在线部署与一键更新脚本
 ├── docs/                     # 部署、架构与外部集成说明
@@ -371,7 +373,7 @@ quantmind/
 └── docker-compose.yml        # 容器服务编排定义（含 qwenpaw 机器人容器）
 ```
 
-> 详细文档参考：[部署指南](docs/部署指南.md) • [架构说明](docs/development/architecture.md) • [源码包部署](docs/deployment/source-bundle.md) • [通达信桥接](docs/integrations/tdx-bridge.md)
+> 详细文档参考：[部署指南](docs/部署指南.md) • [2.0 功能指南](docs/QuantMind2.0功能指南.md) • [MCP 接入设计](docs/MCP_OSS_第一阶段设计.md) • [源码包部署](docs/deployment/source-bundle.md)
 
 ***
 
