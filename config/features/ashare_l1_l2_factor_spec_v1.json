@@ -1,0 +1,1784 @@
+{
+  "meta": {
+    "generated_at": "2026-12-21",
+    "source_partition": "data/quantdb/6_ml_datasets/l1_l2_factors/dt=20261218/data.parquet",
+    "schema_version": "quantdb-l1l2-329",
+    "l1_count": 119,
+    "l1_l2_count": 329,
+    "l2_count": 211,
+    "v5_documented_l2": 127,
+    "v5_missing_l2": 84,
+    "v5_missing_columns": [
+      "micro_liquidity_amihud_5",
+      "micro_liquidity_turnover_decay",
+      "micro_liquidity_extreme",
+      "micro_liquidity_roll",
+      "micro_liquidity_cost",
+      "micro_liquidity_twa",
+      "micro_liquidity_relative_spread",
+      "micro_liquidity_holden",
+      "micro_vpin_100",
+      "micro_vpin_kyle",
+      "micro_vpin_quantile_ratio",
+      "micro_vpin_tail_risk",
+      "micro_vpin_entropy",
+      "micro_adverse_selection",
+      "micro_realized_spread",
+      "micro_adverse_selection_cost",
+      "micro_spread_decomposition",
+      "micro_information_share",
+      "micro_toxicity_persistence",
+      "micro_vpin_hurst",
+      "micro_vpin_conviction",
+      "micro_informed_ratio",
+      "micro_vpin_bayesian",
+      "vol_turnover_total",
+      "vol_price_divergence",
+      "vol_large_trade_intensity",
+      "vol_tick_density",
+      "micro_qsp_time",
+      "micro_esp_equal",
+      "micro_esp_volume",
+      "micro_spread_slope_1_5",
+      "micro_spread_vol_ratio",
+      "vol_realized_rv",
+      "vol_realized_rrv",
+      "vol_realized_rskew",
+      "vol_realized_rkurt",
+      "vol_realized_5min",
+      "vol_realized_10min",
+      "vol_realized_15min",
+      "vol_realized_jump",
+      "vol_realized_sjv",
+      "flow_sell_ratio",
+      "flow_imbalance_volume",
+      "micro_vpin_ma_5",
+      "micro_vpin_ma_20",
+      "micro_vpin_delta_5",
+      "micro_vpin_zscore_20",
+      "micro_vpin_surge",
+      "micro_vpin_trend",
+      "micro_depth_bid",
+      "micro_depth_ask",
+      "micro_depth_ratio_10",
+      "micro_depth_weighted_bid",
+      "micro_depth_weighted_ask",
+      "micro_depth_slope",
+      "micro_depth_recovery",
+      "micro_depth_extreme",
+      "flow_cancel_rate",
+      "flow_cancel_buy_rate",
+      "flow_cancel_sell_rate",
+      "flow_cancel_imbalance",
+      "flow_cancel_depth_dist",
+      "flow_cancel_hft_ratio",
+      "flow_cancel_spoof",
+      "flow_order_book_rebuild",
+      "flow_cancel_price_deviation",
+      "flow_cancel_post_price_change",
+      "flow_order_type_diversity",
+      "micro_open_gap",
+      "micro_call_auction_vol_ratio",
+      "micro_close_auction_impact",
+      "micro_close_squeeze",
+      "micro_zone_morning_evening_ratio",
+      "micro_jump_count_1pct",
+      "micro_jump_skew",
+      "micro_jump_recovery_time",
+      "micro_kyle_lambda",
+      "micro_price_impact_large",
+      "micro_impact_permanent_ratio",
+      "micro_impact_decay_half_life",
+      "micro_jump_flag",
+      "micro_trade_interval_median",
+      "micro_trade_buy_pressure",
+      "micro_trade_sell_pressure"
+    ]
+  },
+  "l1_columns": [
+    "symbol",
+    "date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount",
+    "turn_1",
+    "turn_3",
+    "turn_5",
+    "turn_10",
+    "turn_20",
+    "turn_60",
+    "turn_std_20",
+    "turn_z_20",
+    "turn_ratio_1_5",
+    "turn_ratio_1_20",
+    "turn_trend_5_20",
+    "turn_acc_5",
+    "turn_acc_20",
+    "turn_breakout_20",
+    "turn_hl_pos_20",
+    "turn_high_days_10",
+    "amt_log",
+    "amt_ma_5",
+    "amt_ma_20",
+    "amt_ma_60",
+    "amt_z_20",
+    "amt_ratio_1_5",
+    "amt_ratio_1_20",
+    "amt_ratio_5_20",
+    "amt_skew_20",
+    "amt_close_pos",
+    "amt_net_flow_5",
+    "amt_net_flow_20",
+    "amt_up_ratio_5",
+    "amt_up_ratio_20",
+    "amt_high_days_10",
+    "mfi_14",
+    "obv_slope_20",
+    "amt_vol_ratio_20",
+    "mom_ret_1d",
+    "mom_ret_3d",
+    "mom_ret_5d",
+    "mom_ret_10d",
+    "mom_ret_20d",
+    "mom_ret_60d",
+    "mom_ma_gap_5",
+    "mom_ma_gap_20",
+    "mom_macd_dif",
+    "mom_macd_dea",
+    "mom_macd_hist",
+    "mom_rsi_6",
+    "mom_rsi_14",
+    "mom_kdj_k",
+    "mom_kdj_d",
+    "mom_kdj_j",
+    "vol_std_5",
+    "vol_std_10",
+    "vol_std_20",
+    "vol_atr_14",
+    "vol_parkinson_20",
+    "vol_gk_20",
+    "vol_amp_1",
+    "vol_amp_20",
+    "tech_bb_width",
+    "tech_bb_pos",
+    "tech_cci_20",
+    "tech_adx_14",
+    "tech_close_to_high_20",
+    "tech_max_drawdown_20",
+    "fun_float_mv",
+    "fun_total_mv",
+    "fun_mv_rank",
+    "fun_pe",
+    "fun_pb",
+    "fun_bp",
+    "fun_ep",
+    "fun_value_zscore",
+    "fun_roe",
+    "fun_peg",
+    "fun_np_growth",
+    "chip_profit_ratio_20",
+    "chip_profit_ratio_60",
+    "chip_concentration_20",
+    "chip_floating_ratio",
+    "chip_cost_90_width",
+    "chip_profit_delta_5",
+    "style_beta_20",
+    "style_beta_60",
+    "style_idio_vol_20",
+    "style_idio_vol_60",
+    "style_residual_ret_20",
+    "ind_ret_5",
+    "ind_ret_10",
+    "ind_ret_20",
+    "ind_rotation_speed_20",
+    "ind_strength_20",
+    "ind_dispersion_20",
+    "ind_breadth_up_20",
+    "ind_volume_ratio_20",
+    "ind_crowding_20",
+    "ind_netflow_rank_20",
+    "ind_relative_pe",
+    "ind_concentration",
+    "ind_relative_momentum_20",
+    "ind_momentum_decay",
+    "concept_hot_score",
+    "concept_momentum_top3",
+    "concept_exposure_top1",
+    "concept_rotation_score",
+    "concept_crowding_max",
+    "concept_diversity",
+    "concept_flow_rank",
+    "concept_leader_score",
+    "concept_cross_sector",
+    "concept_volume_ratio",
+    "time"
+  ],
+  "l2_columns": [
+    {
+      "name": "micro_liquidity_amihud_5",
+      "module": "L2 其他/待归类",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_liquidity_amihud_20",
+      "module": "L2 其他/待归类",
+      "v5_category": "L2 2.10 流动性",
+      "display_name": "20 日 Amihud 非流动性",
+      "formula": "mean(|r| / amount)，近 20 窗口",
+      "explanation": "20 日 Amihud 非流动性（mean(|r| / amount)，近 20 窗口）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_liquidity_ratio",
+      "module": "L2 其他/待归类",
+      "v5_category": "L2 2.10 流动性",
+      "display_name": "流动性比率",
+      "formula": "收益 std × 平均深度 / 平均价差",
+      "explanation": "流动性比率（收益 std × 平均深度 / 平均价差）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_liquidity_turnover_decay",
+      "module": "L2 其他/待归类",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_liquidity_volume_depth_ratio",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.10 流动性",
+      "display_name": "成交量 / 盘口深度比",
+      "formula": "日成交量 / 平均买一卖一挂量",
+      "explanation": "成交量 / 盘口深度比（日成交量 / 平均买一卖一挂量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_liquidity_volatility",
+      "module": "L2 其他/待归类",
+      "v5_category": "L2 2.10 流动性",
+      "display_name": "Amihud 波动",
+      "formula": "std(amihud 序列)",
+      "explanation": "Amihud 波动（std(amihud 序列)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_liquidity_extreme",
+      "module": "L2 其他/待归类",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_liquidity_close",
+      "module": "L2 其他/待归类",
+      "v5_category": "L2 2.10 流动性",
+      "display_name": "收盘流动性",
+      "formula": "mean(|r| / amount) × 1e6（尾盘）",
+      "explanation": "收盘流动性（mean(|r| / amount) × 1e6（尾盘））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_liquidity_roll",
+      "module": "L2 其他/待归类",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_liquidity_cost",
+      "module": "L2 其他/待归类",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_liquidity_twa",
+      "module": "L2 其他/待归类",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_liquidity_concentration",
+      "module": "L2 其他/待归类",
+      "v5_category": "L2 2.10 流动性",
+      "display_name": "成交集中度",
+      "formula": "最大 5 分钟成交量 / 总量",
+      "explanation": "成交集中度（最大 5 分钟成交量 / 总量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_liquidity_daily_pattern",
+      "module": "L2 其他/待归类",
+      "v5_category": "L2 2.10 流动性",
+      "display_name": "日内 U 型程度",
+      "formula": "(开盘 + 尾盘) / 2 ÷ 盘中",
+      "explanation": "日内 U 型程度（(开盘 + 尾盘) / 2 ÷ 盘中）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_liquidity_relative_spread",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_liquidity_holden",
+      "module": "L2 其他/待归类",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_100",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_kyle",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_quantile_ratio",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_tail_risk",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_entropy",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_adverse_selection",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_realized_spread",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_adverse_selection_cost",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_spread_decomposition",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_information_share",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_toxicity_persistence",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_hurst",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_conviction",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_toxicity_asymmetry",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.11 毒性",
+      "display_name": "毒性不对称",
+      "formula": "买入占比均值 − 卖出占比均值",
+      "explanation": "毒性不对称（买入占比均值 − 卖出占比均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_informed_ratio",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_liquidity_mining",
+      "module": "L2 其他/待归类",
+      "v5_category": "L2 2.11 毒性",
+      "display_name": "流动性挖掘度",
+      "formula": "大单后平均价格冲击 / 大单占比",
+      "explanation": "流动性挖掘度（大单后平均价格冲击 / 大单占比）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_vpin_bayesian",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_turnover_total",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_turnover_open",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "开盘 30 分钟成交量占比",
+      "formula": "开盘 30min 量 / 全天量",
+      "explanation": "开盘 30 分钟成交量占比（开盘 30min 量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_turnover_close",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "尾盘 30 分钟成交量占比",
+      "formula": "尾盘 30min 量 / 全天量",
+      "explanation": "尾盘 30 分钟成交量占比（尾盘 30min 量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_turnover_am_pm",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "上午 / 下午成交量比",
+      "formula": "上午量 / 下午量",
+      "explanation": "上午 / 下午成交量比（上午量 / 下午量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_turnover_concentration",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "成交量集中度",
+      "formula": "前 10% 时段换手 / 均值",
+      "explanation": "成交量集中度（前 10% 时段换手 / 均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_price_corr",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "分钟量价相关",
+      "formula": "corr(分钟收益, 分钟量)",
+      "explanation": "分钟量价相关（corr(分钟收益, 分钟量)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_price_divergence",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_weighted_price",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "收盘对 VWAP 偏离",
+      "formula": "(close − VWAP) / VWAP",
+      "explanation": "收盘对 VWAP 偏离（(close − VWAP) / VWAP）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_up_down_ratio",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "上涨 / 下跌成交量比",
+      "formula": "上涨量 / 下跌量",
+      "explanation": "上涨 / 下跌成交量比（上涨量 / 下跌量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_large_trade_intensity",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_tick_density",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_skew",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "分钟成交量偏度",
+      "formula": "skew(分钟量)",
+      "explanation": "分钟成交量偏度（skew(分钟量)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_kurtosis",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "分钟成交量峰度",
+      "formula": "kurtosis(分钟量)",
+      "explanation": "分钟成交量峰度（kurtosis(分钟量)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_gini",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "成交量基尼系数",
+      "formula": "Gini(分钟量)",
+      "explanation": "成交量基尼系数（Gini(分钟量)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_persistence",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.12 成交量结构",
+      "display_name": "成交量自相关",
+      "formula": "corr(量_t, 量_{t−1})",
+      "explanation": "成交量自相关（corr(量_t, 量_{t−1})）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_qsp_equal",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "相对报价价差（等权均值）",
+      "formula": "mean((ask1−bid1)/mid × 100)",
+      "explanation": "相对报价价差（等权均值）（mean((ask1−bid1)/mid × 100)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_qsp_time",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_qsp_volume",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "相对报价价差（成交量加权）",
+      "formula": "wavg(qsp, volume)",
+      "explanation": "相对报价价差（成交量加权）（wavg(qsp, volume)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_esp_equal",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_esp_time",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "有效价差（时间加权）",
+      "formula": "wavg(2·|price−mid|/mid × 100)",
+      "explanation": "有效价差（时间加权）（wavg(2·|price−mid|/mid × 100)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_esp_volume",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_aqsp",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "绝对报价价差（元）",
+      "formula": "mean(ask1 − bid1)",
+      "explanation": "绝对报价价差（元）（mean(ask1 − bid1)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_aesp",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "绝对有效价差（元）",
+      "formula": "mean(2·|price − mid|)",
+      "explanation": "绝对有效价差（元）（mean(2·|price − mid|)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_qsp_vol_20",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "相对价差波动",
+      "formula": "std(qsp)",
+      "explanation": "相对价差波动（std(qsp)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_esp_vol_20",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "有效价差波动",
+      "formula": "std(esp)",
+      "explanation": "有效价差波动（std(esp)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_spread_slope_1_5",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_spread_slope_5_10",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "5~10 档价差斜率",
+      "formula": "加权回归(档位 → 价差) 斜率均值",
+      "explanation": "5~10 档价差斜率（加权回归(档位 → 价差) 斜率均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_spread_slope_1_10",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "1~10 档价差斜率",
+      "formula": "加权回归(档位 → 价差) 斜率均值",
+      "explanation": "1~10 档价差斜率（加权回归(档位 → 价差) 斜率均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_bid_ask_vol_ratio",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "买一 / 卖一挂单量比",
+      "formula": "mean(bid_vol1) / mean(ask_vol1)",
+      "explanation": "买一 / 卖一挂单量比（mean(bid_vol1) / mean(ask_vol1)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_spread_recovery",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "价差回复速度",
+      "formula": "价差偏离后恢复所需快照数均值",
+      "explanation": "价差回复速度（价差偏离后恢复所需快照数均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_spread_open",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "开盘时段相对价差",
+      "formula": "open 段 mean(qsp)",
+      "explanation": "开盘时段相对价差（open 段 mean(qsp)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_spread_mid",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "盘中时段相对价差",
+      "formula": "mid 段 mean(qsp)",
+      "explanation": "盘中时段相对价差（mid 段 mean(qsp)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_spread_close",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "尾盘时段相对价差",
+      "formula": "close 段 mean(qsp)",
+      "explanation": "尾盘时段相对价差（close 段 mean(qsp)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_spread_vol_ratio",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_spread_U_shape",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.1 价差与微观结构",
+      "display_name": "价差 U 型程度",
+      "formula": "开盘/尾盘价差 vs 盘中，clip[−5, 5]",
+      "explanation": "价差 U 型程度（开盘/尾盘价差 vs 盘中，clip[−5, 5]）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_realized_rv",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_realized_rrv",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_realized_rskew",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_realized_rkurt",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_realized_5min",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_realized_10min",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_realized_15min",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_realized_am",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.2 已实现波动",
+      "display_name": "上午已实现波动 RV",
+      "formula": "Σ(100·Δln VWAP5min)²（上午段）",
+      "explanation": "上午已实现波动 RV（Σ(100·Δln VWAP5min)²（上午段））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_realized_pm",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.2 已实现波动",
+      "display_name": "下午已实现波动 RV",
+      "formula": "Σ(100·Δln VWAP5min)²（下午段）",
+      "explanation": "下午已实现波动 RV（Σ(100·Δln VWAP5min)²（下午段））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_realized_opening",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.2 已实现波动",
+      "display_name": "开盘段已实现波动",
+      "formula": "Σ(100·Δln VWAP5min)²（开盘段）",
+      "explanation": "开盘段已实现波动（Σ(100·Δln VWAP5min)²（开盘段））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_realized_closing",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.2 已实现波动",
+      "display_name": "尾盘段已实现波动",
+      "formula": "Σ(100·Δln VWAP5min)²（尾盘段）",
+      "explanation": "尾盘段已实现波动（Σ(100·Δln VWAP5min)²（尾盘段））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "vol_realized_jump",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "vol_realized_sjv",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_net_amount",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "净成交额",
+      "formula": "买入额 − 卖出额",
+      "explanation": "净成交额（买入额 − 卖出额）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_buy_amount",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "买入成交额",
+      "formula": "Σ(amount·1[side=买])",
+      "explanation": "买入成交额（Σ(amount·1[side=买])）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_sell_amount",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "卖出成交额",
+      "formula": "Σ(amount·1[side=卖])",
+      "explanation": "卖出成交额（Σ(amount·1[side=卖])）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_net_ratio",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "净流入比率",
+      "formula": "(买 − 卖) / (买 + 卖)",
+      "explanation": "净流入比率（(买 − 卖) / (买 + 卖)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_buy_ratio",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "主动买笔数占比",
+      "formula": "买入笔数 / 总笔数",
+      "explanation": "主动买笔数占比（买入笔数 / 总笔数）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_sell_ratio",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_super_net",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "超大单净额",
+      "formula": "超大户买 − 卖",
+      "explanation": "超大单净额（超大户买 − 卖）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_large_net",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "大单净额",
+      "formula": "大户买 − 卖",
+      "explanation": "大单净额（大户买 − 卖）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_medium_net",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "中单净额",
+      "formula": "中户买 − 卖",
+      "explanation": "中单净额（中户买 − 卖）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_small_net",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "小单净额",
+      "formula": "散户买 − 卖",
+      "explanation": "小单净额（散户买 − 卖）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_large_ratio",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "大单净流入比率",
+      "formula": "(大买 − 大卖) / (大买 + 大卖)",
+      "explanation": "大单净流入比率（(大买 − 大卖) / (大买 + 大卖)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_medium_ratio",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "中单净流入比率",
+      "formula": "(中买 − 中卖) / (中买 + 中卖)",
+      "explanation": "中单净流入比率（(中买 − 中卖) / (中买 + 中卖)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_small_ratio",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "小单净流入比率",
+      "formula": "(小买 − 小卖) / (小买 + 小卖)",
+      "explanation": "小单净流入比率（(小买 − 小卖) / (小买 + 小卖)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_large_pct",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "大单 + 超大单成交额占比",
+      "formula": "Σ(amt·(超大+大)) / 总成交额",
+      "explanation": "大单 + 超大单成交额占比（Σ(amt·(超大+大)) / 总成交额）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_imbalance_volume",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_imbalance_open",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "开盘时段订单流不平衡",
+      "formula": "(买额 − 卖额) / 总额（开盘段）",
+      "explanation": "开盘时段订单流不平衡（(买额 − 卖额) / 总额（开盘段））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_imbalance_mid_am",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "上午盘中订单流不平衡",
+      "formula": "(买额 − 卖额) / 总额（上午盘中）",
+      "explanation": "上午盘中订单流不平衡（(买额 − 卖额) / 总额（上午盘中））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_imbalance_mid_pm",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "下午盘中订单流不平衡",
+      "formula": "(买额 − 卖额) / 总额（下午盘中）",
+      "explanation": "下午盘中订单流不平衡（(买额 − 卖额) / 总额（下午盘中））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_imbalance_close",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "尾盘订单流不平衡",
+      "formula": "(买额 − 卖额) / 总额（尾盘）",
+      "explanation": "尾盘订单流不平衡（(买额 − 卖额) / 总额（尾盘））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_imbalance_autocorr",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "5 分钟订单流不平衡自相关",
+      "formula": "autocorr(imb5min, lag=1)",
+      "explanation": "5 分钟订单流不平衡自相关（autocorr(imb5min, lag=1)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_imbalance_revert_speed",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "订单流回复速度",
+      "formula": "回复事件间隔均值 / 300",
+      "explanation": "订单流回复速度（回复事件间隔均值 / 300）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_consistency",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "买卖方向持续性",
+      "formula": "同向相邻笔占比",
+      "explanation": "买卖方向持续性（同向相邻笔占比）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_money_flow_index",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "逐笔资金流指标 MFI",
+      "formula": "(正资金 − 负资金) / (正 + 负)",
+      "explanation": "逐笔资金流指标 MFI（(正资金 − 负资金) / (正 + 负)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_big_trade_ratio",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.3 资金流",
+      "display_name": "大单笔数占比",
+      "formula": "笔成交额 ≥ 50 万的笔数占比",
+      "explanation": "大单笔数占比（笔成交额 ≥ 50 万的笔数占比）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_vpin_8",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.4 VPIN / 信息不对称",
+      "display_name": "VPIN（8 等量桶）",
+      "formula": "Σ|买量 − 卖量| / Σ总量",
+      "explanation": "VPIN（8 等量桶）（Σ|买量 − 卖量| / Σ总量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_vpin_20",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.4 VPIN / 信息不对称",
+      "display_name": "VPIN（20 等量桶）",
+      "formula": "Σ|买量 − 卖量| / Σ总量",
+      "explanation": "VPIN（20 等量桶）（Σ|买量 − 卖量| / Σ总量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_vpin_50",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.4 VPIN / 信息不对称",
+      "display_name": "VPIN（50 等量桶）",
+      "formula": "Σ|买量 − 卖量| / Σ总量",
+      "explanation": "VPIN（50 等量桶）（Σ|买量 − 卖量| / Σ总量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_vpin_ma_5",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_ma_20",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_delta_5",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_zscore_20",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_pin",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.4 VPIN / 信息不对称",
+      "display_name": "PIN 买卖不平衡",
+      "formula": "|买量 − 卖量| / (买量 + 卖量)",
+      "explanation": "PIN 买卖不平衡（|买量 − 卖量| / (买量 + 卖量)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_order_flow_toxicity",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.4 VPIN / 信息不对称",
+      "display_name": "订单流毒性（带方向）",
+      "formula": "VPIN50 × 净流向符号",
+      "explanation": "订单流毒性（带方向）（VPIN50 × 净流向符号）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_volume_sync",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.4 VPIN / 信息不对称",
+      "display_name": "量价同步性",
+      "formula": "corr(|收益|, 成交量)",
+      "explanation": "量价同步性（corr(|收益|, 成交量)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_vpin_surge",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_trend",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_vpin_vol_ratio",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.4 VPIN / 信息不对称",
+      "display_name": "VPIN / 波动比",
+      "formula": "VPIN50 / RV 代理",
+      "explanation": "VPIN / 波动比（VPIN50 / RV 代理）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_vpin_amount_ratio",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.4 VPIN / 信息不对称",
+      "display_name": "VPIN / 成交额比",
+      "formula": "VPIN50 / ln(成交额)",
+      "explanation": "VPIN / 成交额比（VPIN50 / ln(成交额)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_bid",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_depth_ask",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_depth_ratio_1",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "买一 / 卖一深度比",
+      "formula": "mean(bid_vol1 / ask_vol1)",
+      "explanation": "买一 / 卖一深度比（mean(bid_vol1 / ask_vol1)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_ratio_5",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "前 5 档买卖深度比",
+      "formula": "mean(Σbid1-5 / Σask1-5)",
+      "explanation": "前 5 档买卖深度比（mean(Σbid1-5 / Σask1-5)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_ratio_10",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_depth_weighted_bid",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_depth_weighted_ask",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_depth_concentration_bid",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "买盘深度集中度 HHI",
+      "formula": "Σ(份额²)，前 5 档",
+      "explanation": "买盘深度集中度 HHI（Σ(份额²)，前 5 档）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_concentration_ask",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "卖盘深度集中度 HHI",
+      "formula": "Σ(份额²)，前 5 档",
+      "explanation": "卖盘深度集中度 HHI（Σ(份额²)，前 5 档）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_slope",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_depth_effective",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "有效挂单深度",
+      "formula": "mean(min(bid_vol1, ask_vol1))",
+      "explanation": "有效挂单深度（mean(min(bid_vol1, ask_vol1))）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_recovery",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_depth_open",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "开盘买卖深度比",
+      "formula": "开盘段 Σbid / Σask 均值",
+      "explanation": "开盘买卖深度比（开盘段 Σbid / Σask 均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_mid",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "盘中买卖深度比",
+      "formula": "盘中段 Σbid / Σask 均值",
+      "explanation": "盘中买卖深度比（盘中段 Σbid / Σask 均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_close",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "尾盘买卖深度比",
+      "formula": "尾盘段 Σbid / Σask 均值",
+      "explanation": "尾盘买卖深度比（尾盘段 Σbid / Σask 均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_volatility",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "深度比波动率",
+      "formula": "std(深度比) / mean(深度比)",
+      "explanation": "深度比波动率（std(深度比) / mean(深度比)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_extreme",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_depth_imbalance_1",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "买一卖一深度不平衡",
+      "formula": "mean((bv − av) / (bv + av))",
+      "explanation": "买一卖一深度不平衡（mean((bv − av) / (bv + av))）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_imbalance_5",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "前 5 档深度不平衡",
+      "formula": "mean((bv − av) / (bv + av))",
+      "explanation": "前 5 档深度不平衡（mean((bv − av) / (bv + av))）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_depth_imbalance_10",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.5 订单簿深度",
+      "display_name": "前 10 档深度不平衡",
+      "formula": "mean((bv − av) / (bv + av))",
+      "explanation": "前 10 档深度不平衡（mean((bv − av) / (bv + av))）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_cancel_rate",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_cancel_buy_rate",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_cancel_sell_rate",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_cancel_imbalance",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_cancel_depth_dist",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_cancel_lifetime",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "撤单存活时长",
+      "formula": "委托间隔均值（近似）",
+      "explanation": "撤单存活时长（委托间隔均值（近似））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_cancel_hft_ratio",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_cancel_spoof",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_order_arrival_rate",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "委托到达率",
+      "formula": "总委托数 / 240 分钟",
+      "explanation": "委托到达率（总委托数 / 240 分钟）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_order_imbalance",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "委托量不平衡",
+      "formula": "(买量 − 卖量) / (买量 + 卖量)",
+      "explanation": "委托量不平衡（(买量 − 卖量) / (买量 + 卖量)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_order_book_rebuild",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_order_size_skew",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "委托规模偏度",
+      "formula": "skew(委托量)",
+      "explanation": "委托规模偏度（skew(委托量)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_order_large_ratio",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "大额委托占比",
+      "formula": "(委托量 > 均值 + 3σ) 占比",
+      "explanation": "大额委托占比（(委托量 > 均值 + 3σ) 占比）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_cancel_price_deviation",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_cancel_post_price_change",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_order_type_diversity",
+      "module": "L2 委托/撤单",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "flow_order_quality",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "委托质量",
+      "formula": "(新挂 − 撤单) / 总委托",
+      "explanation": "委托质量（(新挂 − 撤单) / 总委托）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_order_duration_p50",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "委托时长 50 分位",
+      "formula": "委托间隔 quantile(0.5)",
+      "explanation": "委托时长 50 分位（委托间隔 quantile(0.5)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_order_duration_p90",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "委托时长 90 分位",
+      "formula": "委托间隔 quantile(0.9)",
+      "explanation": "委托时长 90 分位（委托间隔 quantile(0.9)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "flow_cancel_cluster",
+      "module": "L2 委托/撤单",
+      "v5_category": "L2 2.6 委托 / 撤单",
+      "display_name": "撤单聚集度",
+      "formula": "分钟撤单数 std / mean",
+      "explanation": "撤单聚集度（分钟撤单数 std / mean）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vol_ratio_T1",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "集合竞价成交量占比（09:15-09:25）",
+      "formula": "T1 段成交量 / 全天量",
+      "explanation": "集合竞价成交量占比（09:15-09:25）（T1 段成交量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vol_ratio_T2",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "开盘成交量占比（09:30-10:00）",
+      "formula": "T2 段成交量 / 全天量",
+      "explanation": "开盘成交量占比（09:30-10:00）（T2 段成交量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vol_ratio_T3",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "10:00-11:00 成交量占比",
+      "formula": "T3 段成交量 / 全天量",
+      "explanation": "10:00-11:00 成交量占比（T3 段成交量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vol_ratio_T4",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "11:00-11:30 成交量占比",
+      "formula": "T4 段成交量 / 全天量",
+      "explanation": "11:00-11:30 成交量占比（T4 段成交量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vol_ratio_T5",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "13:00-13:30 成交量占比",
+      "formula": "T5 段成交量 / 全天量",
+      "explanation": "13:00-13:30 成交量占比（T5 段成交量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vol_ratio_T6",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "13:30-14:30 成交量占比",
+      "formula": "T6 段成交量 / 全天量",
+      "explanation": "13:30-14:30 成交量占比（T6 段成交量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vol_ratio_T7",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "尾盘成交量占比（14:30-14:57）",
+      "formula": "T7 段成交量 / 全天量",
+      "explanation": "尾盘成交量占比（14:30-14:57）（T7 段成交量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vol_ratio_T8",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "收盘集合成交量占比（14:57-15:00）",
+      "formula": "T8 段成交量 / 全天量",
+      "explanation": "收盘集合成交量占比（14:57-15:00）（T8 段成交量 / 全天量）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_rv_ratio_AM",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "上午 RV 占全天比例",
+      "formula": "上午 RV / 全天 RV",
+      "explanation": "上午 RV 占全天比例（上午 RV / 全天 RV）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_rv_ratio_PM",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "下午 RV 占全天比例",
+      "formula": "下午 RV / 全天 RV",
+      "explanation": "下午 RV 占全天比例（下午 RV / 全天 RV）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_rv_ratio_open",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "开盘段 RV 占全天比例",
+      "formula": "开盘 RV / 全天 RV",
+      "explanation": "开盘段 RV 占全天比例（开盘 RV / 全天 RV）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_rv_ratio_close",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "尾盘段 RV 占全天比例",
+      "formula": "尾盘 RV / 全天 RV",
+      "explanation": "尾盘段 RV 占全天比例（尾盘 RV / 全天 RV）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_spread_ratio_open",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "开盘时段价差比",
+      "formula": "开盘 qsp / 全天 qsp",
+      "explanation": "开盘时段价差比（开盘 qsp / 全天 qsp）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_spread_ratio_mid",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "盘中时段价差比",
+      "formula": "盘中 qsp / 全天 qsp",
+      "explanation": "盘中时段价差比（盘中 qsp / 全天 qsp）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_spread_ratio_close",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "尾盘时段价差比",
+      "formula": "尾盘 qsp / 全天 qsp",
+      "explanation": "尾盘时段价差比（尾盘 qsp / 全天 qsp）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_open_gap",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_call_auction_vol_ratio",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_close_auction_impact",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_close_squeeze",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_lunch_break_gap",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "午休跳空",
+      "formula": "(下午开盘价 − 上午收盘价) / 上午收盘价",
+      "explanation": "午休跳空（(下午开盘价 − 上午收盘价) / 上午收盘价）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_vpin_open",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "开盘段 VPIN",
+      "formula": "VPIN(开盘段, 8 桶)",
+      "explanation": "开盘段 VPIN（VPIN(开盘段, 8 桶)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_imbalance_am",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "上午时段订单流不平衡",
+      "formula": "(买 − 卖) / 总额（上午）",
+      "explanation": "上午时段订单流不平衡（(买 − 卖) / 总额（上午））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_imbalance_pm",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "下午时段订单流不平衡",
+      "formula": "(买 − 卖) / 总额（下午）",
+      "explanation": "下午时段订单流不平衡（(买 − 卖) / 总额（下午））",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_zone_morning_evening_ratio",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_zone_distribution",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.7 分时段特征",
+      "display_name": "时段分布熵",
+      "formula": "−Σ(p·ln p)",
+      "explanation": "时段分布熵（−Σ(p·ln p)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_jump_count_1pct",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_jump_count_05pct",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.8 跳跃",
+      "display_name": "价格跳跃次数（>0.5%）",
+      "formula": "count(|Δp| > 0.5%)",
+      "explanation": "价格跳跃次数（>0.5%）（count(|Δp| > 0.5%)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_jump_size_mean",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.8 跳跃",
+      "display_name": "跳跃幅度均值",
+      "formula": "mean(|Δp|, 跳跃)",
+      "explanation": "跳跃幅度均值（mean(|Δp|, 跳跃)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_jump_size_max",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.8 跳跃",
+      "display_name": "跳跃幅度最大值",
+      "formula": "max(|Δp|, 跳跃)",
+      "explanation": "跳跃幅度最大值（max(|Δp|, 跳跃)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_jump_skew",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_jump_recovery_time",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_jump_cluster",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.8 跳跃",
+      "display_name": "跳跃聚集度",
+      "formula": "跳跃时段数 / 总时段数",
+      "explanation": "跳跃聚集度（跳跃时段数 / 总时段数）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_amihud_illiquidity",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.8 跳跃",
+      "display_name": "Amihud 非流动性",
+      "formula": "mean(|r| / 成交额) × 1e6",
+      "explanation": "Amihud 非流动性（mean(|r| / 成交额) × 1e6）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_kyle_lambda",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_price_impact_large",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_impact_elasticity",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.8 跳跃",
+      "display_name": "冲击弹性",
+      "formula": "回归 ln(量) → |Δ价| 的斜率",
+      "explanation": "冲击弹性（回归 ln(量) → |Δ价| 的斜率）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_impact_cost",
+      "module": "L2 盘口/价差/深度",
+      "v5_category": "L2 2.8 跳跃",
+      "display_name": "冲击成本",
+      "formula": "买冲击 + 卖冲击均值",
+      "explanation": "冲击成本（买冲击 + 卖冲击均值）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_impact_permanent_ratio",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_impact_decay_half_life",
+      "module": "L2 盘口/价差/深度",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_jump_flag",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_trade_interval_mean",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "成交时间间隔均值",
+      "formula": "mean(Δt)",
+      "explanation": "成交时间间隔均值（mean(Δt)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_interval_median",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_trade_interval_cv",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "成交间隔变异系数",
+      "formula": "std(Δt) / mean(Δt)",
+      "explanation": "成交间隔变异系数（std(Δt) / mean(Δt)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_zero_interval_ratio",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "零间隔成交占比",
+      "formula": "count(Δt = 0) / n",
+      "explanation": "零间隔成交占比（count(Δt = 0) / n）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_arrival_rate",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "成交到达率",
+      "formula": "笔数 / 分钟",
+      "explanation": "成交到达率（笔数 / 分钟）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_sign_autocorr",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "成交方向自相关",
+      "formula": "corr(sign_t, sign_{t−1})",
+      "explanation": "成交方向自相关（corr(sign_t, sign_{t−1})）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_sign_transition_BB",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "买→买转移概率",
+      "formula": "P(买 | 买)",
+      "explanation": "买→买转移概率（P(买 | 买)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_sign_transition_EB",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "卖→买转移概率",
+      "formula": "P(买 | 卖)",
+      "explanation": "卖→买转移概率（P(买 | 卖)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_continuation",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "同向连续成交平均长度",
+      "formula": "mean(run length)",
+      "explanation": "同向连续成交平均长度（mean(run length)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_seq_entropy",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "成交方向序列熵",
+      "formula": "−Σ(p·ln p)，四状态",
+      "explanation": "成交方向序列熵（−Σ(p·ln p)，四状态）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_run_length",
+      "module": "L2 成交/资金流/波动",
+      "v5_category": "L2 2.9 成交序列",
+      "display_name": "最长同向连续成交",
+      "formula": "max(run length)",
+      "explanation": "最长同向连续成交（max(run length)）",
+      "definition_status": "v5_documented"
+    },
+    {
+      "name": "micro_trade_buy_pressure",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    },
+    {
+      "name": "micro_trade_sell_pressure",
+      "module": "L2 成交/资金流/波动",
+      "definition_status": "missing_definition"
+    }
+  ]
+}
