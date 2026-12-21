@@ -526,26 +526,58 @@ def compute_l1_factors(
     concept_groups = concepts.groupby("SectorName")["Symbol"].apply(list)
     sym_concepts = concepts.groupby("Symbol")["SectorName"].apply(list)
     out["concept_diversity"] = pd.Series([len(set(sym_concepts.get(s, []))) for s in cols], index=cols, dtype=float)
-    # placeholder proxies for undocumented concept columns
     stock_r5 = stock_ret5.loc[target_time]
-    concept_ret5 = {k: stock_r5.reindex(v).mean() for k, v in concept_groups.items()}
-    concept_amt = {k: amt_target.reindex(v).sum() for k, v in concept_groups.items()}
-    top_concepts = sorted(concept_ret5, key=lambda k: concept_ret5[k] if np.isfinite(concept_ret5[k]) else -np.inf, reverse=True)
-    out["concept_momentum_top3"] = pd.Series(
-        [np.mean([concept_ret5[k] for k in (sym_concepts.get(s, []) or [])][:3]) if sym_concepts.get(s) else np.nan for s in cols],
-        index=cols,
-    )
-    out["concept_exposure_top1"] = pd.Series(
-        [max([concept_amt.get(k, 0.0) / max(amt_target.sum(), 1.0) for k in sym_concepts.get(s, [])], default=np.nan) for s in cols],
-        index=cols,
-    )
-    out["concept_hot_score"] = pd.Series([float(len(sym_concepts.get(s, []))) for s in cols], index=cols)
-    out["concept_rotation_score"] = pd.Series(np.nan, index=cols)
-    out["concept_crowding_max"] = pd.Series(np.nan, index=cols)
-    out["concept_flow_rank"] = pd.Series(np.nan, index=cols)
-    out["concept_leader_score"] = pd.Series(np.nan, index=cols)
-    out["concept_cross_sector"] = pd.Series(np.nan, index=cols)
-    out["concept_volume_ratio"] = pd.Series(np.nan, index=cols)
+    stock_r20 = stock_ret20.loc[target_time]
+    amt_target = amt.loc[target_time]
+    total_amt_all = float(amt_target.sum())
+    total_symbols = max(len(cols), 1)
+    # group-level statistics for concept proxies (definition of several columns not published)
+    g_ret5, g_ret20, g_amt, g_size = {}, {}, {}, {}
+    for g, members in concept_groups.items():
+        m = [x for x in members if x in stock_r5.index]
+        g_ret5[g] = float(stock_r5.reindex(m).mean()) if m else np.nan
+        g_ret20[g] = float(stock_r20.reindex(m).mean()) if m else np.nan
+        g_amt[g] = float(amt_target.reindex(m).sum()) if m else 0.0
+        g_size[g] = len(set(m))
+    g_rank_ret5 = pd.Series(g_ret5, dtype=float).rank(pct=True)
+    # per-stock metrics
+    conc_lists = {s: sorted({g for g in (sym_concepts.get(s, []) or []) if g in concept_groups}) for s in cols}
+    hot, mom3, exp1, rot, crowd, flow_rank, leader, cross, volr = ([] for _ in range(9))
+    for s in cols:
+        cl = conc_lists[s]
+        if not cl:
+            hot.append(0.0); mom3.append(0.0); exp1.append(0.0); rot.append(0.0)
+            crowd.append(0.0); flow_rank.append(0.0); leader.append(0.0); cross.append(0.0); volr.append(0.0)
+            continue
+        rs = [g_ret5[g] for g in cl if np.isfinite(g_ret5[g])]
+        hot.append(float(sum(1 for r in rs if r > 0)))
+        mom3.append(float(np.mean(sorted(rs, reverse=True)[:3])) if rs else 0.0)
+        exp1.append(float(max(g_size[g] for g in cl) / total_symbols))
+        rv = [g_rank_ret5.get(g, np.nan) for g in cl]
+        rot.append(float(np.nanmean(np.abs(np.array(rv) - 0.5)) * 100.0 * len(cl)) if rv else 0.0)
+        crowd.append(float(max(g_amt[g] for g in cl) / max(total_amt_all, 1e-9)))
+        flow_rank.append(float(max(g_rank_ret5.get(g, 0.0) for g in cl)))
+        # leader: percentile rank of stock amount within its concept(s), max
+        lead_vals = []
+        for g in cl:
+            members = [x for x in concept_groups.get(g, []) if x in amt_target.index]
+            if members:
+                s_amt = float(amt_target.get(s, 0.0) or 0.0)
+                rank = sum(1 for x in members if (amt_target.get(x, 0.0) or 0.0) <= s_amt) / len(members)
+                lead_vals.append(rank)
+        leader.append(float(max(lead_vals)) if lead_vals else 0.0)
+        cross.append(1.0)
+        s_amt = float(amt_target.get(s, 0.0) or 0.0)
+        volr.append(float(max(s_amt / max(g_amt[g], 1e-9) for g in cl)))
+    out["concept_hot_score"] = pd.Series(hot, index=cols)
+    out["concept_momentum_top3"] = pd.Series(mom3, index=cols)
+    out["concept_exposure_top1"] = pd.Series(exp1, index=cols)
+    out["concept_rotation_score"] = pd.Series(rot, index=cols)
+    out["concept_crowding_max"] = pd.Series(crowd, index=cols)
+    out["concept_flow_rank"] = pd.Series(flow_rank, index=cols)
+    out["concept_leader_score"] = pd.Series(leader, index=cols)
+    out["concept_cross_sector"] = pd.Series(cross, index=cols)
+    out["concept_volume_ratio"] = pd.Series(volr, index=cols)
     out["time"] = pd.Series(target_time, index=cols)
 
     result = pd.DataFrame({

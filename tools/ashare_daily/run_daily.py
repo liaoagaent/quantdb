@@ -36,6 +36,7 @@ sys.path.insert(0, str(TOOL_DIR / "ashare_daily"))
 
 import build_daily as bd  # noqa: E402
 import build_l2_daily as bl2  # noqa: E402
+import margin_update as mu  # noqa: E402
 import validate_daily as vd  # noqa: E402
 from ashare_daily import l1, l2  # noqa: E402
 from ashare_daily.common import data_dir, partition_path  # noqa: E402
@@ -90,6 +91,7 @@ def run(
     collect_workers: int = 12,
     skip_l1: bool = False,
     skip_l2: bool = False,
+    skip_margin: bool = False,
     force_l1: bool = False,
     validate_official: bool = False,
     l2_limit: int = 0,
@@ -123,28 +125,41 @@ def run(
         )
         report["steps"]["l2_factors"] = l1_report
 
+    if not skip_margin:
+        try:
+            report["steps"]["margin_trading"] = mu.update_margin(root, date_str)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("margin_trading update failed (non-fatal): %s", exc)
+            report["steps"]["margin_trading"] = {"available": False, "error": f"{type(exc).__name__}: {exc}"}
+
     prov = {}
-    for rel in (
-        "1_kline_data/index_daily", "1_kline_data/daily_forward", "1_kline_data/daily_backward",
-        "5_technical_derived/valuation", "5_technical_derived/technical_indicators",
-        "5_technical_derived/market_sentiment", "6_ml_datasets/features_daily",
-        "6_ml_datasets/l1_factors", "6_ml_datasets/l1_l2_factors",
-    ):
+    targets: list[str] = []
+    if not skip_l1:
+        targets += [
+            "1_kline_data/index_daily", "1_kline_data/daily_forward", "1_kline_data/daily_backward",
+            "5_technical_derived/valuation", "5_technical_derived/technical_indicators",
+            "5_technical_derived/market_sentiment", "6_ml_datasets/features_daily",
+            "6_ml_datasets/l1_factors",
+        ]
+    if not skip_l2:
+        targets.append("6_ml_datasets/l1_l2_factors")
+    mrep = report["steps"].get("margin_trading")
+    if isinstance(mrep, dict) and mrep.get("available") and not mrep.get("skipped"):
+        targets.append("2_base_sector/margin_trading")
+    for rel in targets:
         meta = write_provenance(root, rel, date_str)
         if meta:
             prov[rel] = {"rows": meta["rows"], "columns": meta["columns"], "nan_ratio": round(meta["nan_ratio"], 6)}
     report["provenance"] = prov
 
     if validate_official:
-        off = partition_path(root, "6_ml_datasets/l1_l2_factors", date_str)
-        gen = partition_path(root, "6_ml_datasets/l1_l2_factors", date_str)
-        # only meaningful when official overlap still exists in another lake root; caller can run validate_daily.py
         report["validation_note"] = "use tools/ashare_daily/validate_daily.py with --generated/--official paths"
 
     report["elapsed_seconds"] = round(time.time() - t0, 2)
-    manifest_dir = root / "6_ml_datasets" / "l1_l2_factors" / f"dt={date_str}"
-    if manifest_dir.is_dir():
-        (manifest_dir / "run_manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if not skip_l2:
+        manifest_dir = root / "6_ml_datasets" / "l1_l2_factors" / f"dt={date_str}"
+        if manifest_dir.is_dir():
+            (manifest_dir / "run_manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report
 
 
@@ -158,6 +173,7 @@ def main() -> int:
     ap.add_argument("--collect-workers", type=int, default=12)
     ap.add_argument("--skip-l1", action="store_true")
     ap.add_argument("--skip-l2", action="store_true")
+    ap.add_argument("--skip-margin", action="store_true")
     ap.add_argument("--force-l1", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--audit-dir", default="")
@@ -166,7 +182,7 @@ def main() -> int:
     raw_root = Path(args.raw_root) if args.raw_root else None
     rep = run(args.date, root=root, raw_root=raw_root, workers=args.workers, collect=args.collect,
               collect_workers=args.collect_workers, skip_l1=args.skip_l1, skip_l2=args.skip_l2,
-              force_l1=args.force_l1, l2_limit=args.limit)
+              skip_margin=args.skip_margin, force_l1=args.force_l1, l2_limit=args.limit)
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     if args.audit_dir:
         ad = Path(args.audit_dir)

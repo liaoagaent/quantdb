@@ -26,6 +26,7 @@ DATASET_PATHS = {
     "technical_indicators": "5_technical_derived/technical_indicators",
     "market_sentiment": "5_technical_derived/market_sentiment",
     "valuation": "5_technical_derived/valuation",
+    "margin_trading": "2_base_sector/margin_trading",
 }
 
 

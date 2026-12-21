@@ -85,7 +85,7 @@
 - [x] `valuation`、`technical_indicators`、`market_sentiment` 日更生成（校验通过，见 `docs/P1_L1数据日更进展.md`）
 - [x] `features_daily`（78 列）日更生成
 - [x] `l1_factors`（119 列）日更生成（结构/绝大多数列已对齐，部分列待校准）
-- [~] `margin_trading`、基础板块/财务低频更新：四张基础快照表与财务九件套按低频快照维护（当前保留官方最新快照，不逐日重写）；`margin_trading` 自建源待接入（当前最新官方分区 20261217），`etf_factors` 288 列中仅基础行情因子可自建，外部 Alpha 列依赖上游因子库
+- [x] `margin_trading` 已接入日更（`margin_update.py`，Eastmoney 两融接口；20261218 已生成 3,897 行）；基础板块四张快照表与财务九件套按低频快照维护（保留最新快照，不逐日重写）；`etf_factors` 288 列中仅基础行情因子可自建，外部 Alpha 列依赖上游因子库
 - [~] `etf_factors` 日更：已确认结构与来源依赖（288 列 = 基础量价因子 + 大量上游 Alpha 特征），自建范围限可复刻的行情因子，完整列需上游因子库；已纳入低频/待接清单
 - [x] 历史重叠日回算校验报告固化（`docs/P1_L1数据日更进展.md` 已有 12/18 首轮对照，`validate_daily.py` 可输出 JSON/Markdown）
 - 验收：历史重叠日 L1 列覆盖/行数一致；数值列截面 Spearman ≥ 目标阈值（待 P0 定，建议 0.99）；单位/复权/NaN 口径一致
@@ -110,7 +110,7 @@
   3. 委托/撤单（~25 列）← 逐笔委托/撤单/队列
   4. 时段/集合竞价/zone 因子（~20 列）← 竞价 + 分时段聚合
   5. 滚动派生（~10 列）← 20 日状态
-- [x] 历史重叠日校准：2026-12-18 五股样本 327 列中 match 188/medium 84/low 55；全市场重叠日对比进行中（`docs/P3_L2因子引擎进展.md`）
+- [x] 历史重叠日校准：2026-12-18 全市场 5,218 只影子对比完成：L2 211 列中 match 53 / high 11 / medium 73 / low 74（L1 部分因输入官方 l1 全 match）；详见 `docs/P3_L2因子引擎进展.md` 与 `docs/P3_全市场影子对比_20261218.md`
 - [x] 生成 329 列 `l1_l2_factors`（118 列 L1 去 `time` + 211 列 L2；2026-12-21 全市场 5,215 行已生成）
 - [x] provenance/manifest/audit JSON（`provenance.json` / `run_manifest.json` / `audit`）；`factor_spec` 版本化（sha256 写入 provenance）
 - 验收：行数/股票集与官方日一致；各列缺失率合理；截面 Spearman/分布偏差达标；单日全市场计算耗时可控

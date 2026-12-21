@@ -14,6 +14,7 @@ tools/ashare_daily/
   validate_daily.py             # 与官方重叠日逐列影子对比（JSON + Markdown）
   check_daily.py                # 监控/健康检查（分区存在、行数、NaN、原始覆盖）
   cleanup_staging.py            # staging 清理（默认 dry-run，--delete 才删）
+  margin_update.py              # 两融余额日更（Eastmoney API）
   ashare_daily/
     __init__.py
     common.py                   # 路径/分区读写/原子写/股票池
