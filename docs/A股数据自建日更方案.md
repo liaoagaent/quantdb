@@ -79,14 +79,15 @@
 - 产出：探测结果报告 + 因子口径清单 + 验收阈值定义
 - 验收：至少 1 只股票的 elths 十档历史与 eltdx/elths 当日逐笔能成功拉到并落盘；211 列口径清单无遗漏
 
-### P1 L1 日更工厂
+### P1 L1 日更工厂（首版已落地，持续校准）
 
-- [ ] 复权事件表维护 + `daily_forward` / `daily_backward` 生成（除权日全历史重写，其余增量）
-- [ ] `valuation`、`technical_indicators`、`market_sentiment` 日更生成（按公告日对齐）
-- [ ] `features_daily`（78 列）日更生成
-- [ ] `l1_factors`（119 列）日更生成，复用 `update_feature_parquet.py` 公式库并按官方 119 列对齐
+- [x] 复权事件表维护 + `daily_forward` / `daily_backward` 目标日增量（复权因子比例法；除权日全历史重写/事件表更新待补 P1b）
+- [x] `valuation`、`technical_indicators`、`market_sentiment` 日更生成（校验通过，见 `docs/P1_L1数据日更进展.md`）
+- [x] `features_daily`（78 列）日更生成
+- [x] `l1_factors`（119 列）日更生成（结构/绝大多数列已对齐，部分列待校准）
 - [ ] `margin_trading`、基础板块/财务低频更新（`instrument_detail`/`sector_concept`/`index_weights`/`trading_calendar`/财务九件套/`etf_adjust_factors`）
-- [ ] 用历史重叠日回算官方 `l1_factors`/`features_daily`/`valuation`/`technical_indicators`/`market_sentiment` 校验（逐列对比）
+- [ ] `etf_factors` 日更（ETF K 线来源确认）
+- [ ] 历史重叠日回算校验报告固化（`docs/P1_L1数据日更进展.md` 已有 12/18 首轮对照）
 - 验收：历史重叠日 L1 列覆盖/行数一致；数值列截面 Spearman ≥ 目标阈值（待 P0 定，建议 0.99）；单位/复权/NaN 口径一致
 
 ### P2 L2 原始采集与 staging（进行中）
