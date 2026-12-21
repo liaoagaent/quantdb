@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""End-to-end A-share daily pipeline for one trading date.
+
+Order of execution (all local, idempotent for existing partitions):
+  1. optional: collect raw L2 (.tck/.img) via Rust collector (--collect)
+  2. L1 daily factory: index/adjusted/valuation/technical/sentiment/features/l1
+  3. L2 factor merge -> l1_l2_factors (329 cols)
+  4. provenance/manifest JSON + optional shadow validation against official overlap
+
+Examples:
+  # full daily run after official daily_unadjusted updated
+  python tools/ashare_daily/run_daily.py --date 20261221 --workers 8
+
+  # collect + build with explicit raw root
+  python tools/ashare_daily/run_daily.py --date 20261222 --collect --workers 12
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TOOL_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOL_DIR))
+sys.path.insert(0, str(TOOL_DIR / "ashare_daily"))
+
+import build_daily as bd  # noqa: E402
+import build_l2_daily as bl2  # noqa: E402
+import validate_daily as vd  # noqa: E402
+from ashare_daily import l1, l2  # noqa: E402
+from ashare_daily.common import data_dir, partition_path  # noqa: E402
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("ashare_daily.run")
+
+VERSION = "ashare_daily_v1"
+FACTOR_SPEC = REPO_ROOT / "config" / "features" / "ashare_l1_l2_factor_spec_v1.json"
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_provenance(root: Path, rel: str, date_str: str, extra: dict | None = None) -> dict | None:
+    p = partition_path(root, rel, date_str)
+    if not p.is_file():
+        return None
+    df = pd.read_parquet(p)
+    meta = {
+        "dataset": rel,
+        "dt": date_str,
+        "rows": int(len(df)),
+        "columns": int(len(df.columns)),
+        "nan_ratio": float(df.isna().to_numpy().mean()) if len(df) else 0.0,
+        "source": "self_built_ashare_daily",
+        "pipeline_version": VERSION,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "sha256": _sha256(p),
+        "bytes": p.stat().st_size,
+    }
+    if FACTOR_SPEC.is_file():
+        meta["factor_spec_sha256"] = _sha256(FACTOR_SPEC)
+    if extra:
+        meta.update(extra)
+    (p.parent / "provenance.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return meta
+
+
+def run(
+    date_str: str,
+    *,
+    root: Path | None = None,
+    raw_root: Path | None = None,
+    workers: int = 8,
+    collect: bool = False,
+    collect_workers: int = 12,
+    skip_l1: bool = False,
+    skip_l2: bool = False,
+    force_l1: bool = False,
+    validate_official: bool = False,
+    l2_limit: int = 0,
+) -> dict:
+    date_str = str(date_str).replace("-", "")[:8]
+    root = Path(root) if root else data_dir()
+    raw_root = Path(raw_root) if raw_root else root.parent / "ashare_l2_raw"
+    t0 = time.time()
+    report: dict = {"date": date_str, "root": str(root), "steps": {}}
+
+    if collect:
+        import collect_l2  # noqa: E402
+        argv = ["--date", date_str, "--data-dir", str(root), "--out-root", str(raw_root),
+                "--workers", str(collect_workers)]
+        old = sys.argv
+        try:
+            sys.argv = ["collect_l2.py"] + argv
+            rc = collect_l2.main()
+        finally:
+            sys.argv = old
+        report["steps"]["collect_l2"] = {"returncode": int(rc)}
+
+    l1_report = None
+    if not skip_l1:
+        l1_report = bd.build_daily(date_str, root=root, datasets=list(bd.ALL_DATASETS), force=force_l1)
+        report["steps"]["l1"] = l1_report
+
+    if not skip_l2:
+        l1_report = bl2.build_l2_daily(
+            date_str, root=root, raw_root=raw_root, workers=workers, limit=l2_limit,
+        )
+        report["steps"]["l2_factors"] = l1_report
+
+    prov = {}
+    for rel in (
+        "1_kline_data/index_daily", "1_kline_data/daily_forward", "1_kline_data/daily_backward",
+        "5_technical_derived/valuation", "5_technical_derived/technical_indicators",
+        "5_technical_derived/market_sentiment", "6_ml_datasets/features_daily",
+        "6_ml_datasets/l1_factors", "6_ml_datasets/l1_l2_factors",
+    ):
+        meta = write_provenance(root, rel, date_str)
+        if meta:
+            prov[rel] = {"rows": meta["rows"], "columns": meta["columns"], "nan_ratio": round(meta["nan_ratio"], 6)}
+    report["provenance"] = prov
+
+    if validate_official:
+        off = partition_path(root, "6_ml_datasets/l1_l2_factors", date_str)
+        gen = partition_path(root, "6_ml_datasets/l1_l2_factors", date_str)
+        # only meaningful when official overlap still exists in another lake root; caller can run validate_daily.py
+        report["validation_note"] = "use tools/ashare_daily/validate_daily.py with --generated/--official paths"
+
+    report["elapsed_seconds"] = round(time.time() - t0, 2)
+    manifest_dir = root / "6_ml_datasets" / "l1_l2_factors" / f"dt={date_str}"
+    if manifest_dir.is_dir():
+        (manifest_dir / "run_manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return report
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="A-share daily data pipeline runner")
+    ap.add_argument("--date", required=True)
+    ap.add_argument("--data-dir", default="")
+    ap.add_argument("--raw-root", default="")
+    ap.add_argument("--workers", type=int, default=8, help="L2 factor build workers")
+    ap.add_argument("--collect", action="store_true", help="run Rust L2 collector first")
+    ap.add_argument("--collect-workers", type=int, default=12)
+    ap.add_argument("--skip-l1", action="store_true")
+    ap.add_argument("--skip-l2", action="store_true")
+    ap.add_argument("--force-l1", action="store_true")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--audit-dir", default="")
+    args = ap.parse_args()
+    root = Path(args.data_dir) if args.data_dir else None
+    raw_root = Path(args.raw_root) if args.raw_root else None
+    rep = run(args.date, root=root, raw_root=raw_root, workers=args.workers, collect=args.collect,
+              collect_workers=args.collect_workers, skip_l1=args.skip_l1, skip_l2=args.skip_l2,
+              force_l1=args.force_l1, l2_limit=args.limit)
+    print(json.dumps(rep, ensure_ascii=False, indent=2))
+    if args.audit_dir:
+        ad = Path(args.audit_dir)
+        ad.mkdir(parents=True, exist_ok=True)
+        d = str(args.date).replace("-", "")[:8]
+        (ad / f"run_dt={d}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

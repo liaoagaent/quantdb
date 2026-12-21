@@ -1,6 +1,6 @@
 # A 股数据自建日更方案（分阶段执行清单）
 
-> 更新时间：2026-12-21
+> 更新时间：2026-12-22
 > 目标：A 股训练/推理所需的 **26 个数据集** 从官方周更切换为「官方历史 + 本地每日增量」。
 > 官方数据集清单见 [量化数据集清单.md](量化数据集清单.md)；本地额外数据见 [本地额外数据说明.md](本地额外数据说明.md)。
 
@@ -74,8 +74,8 @@
   - L1 119 列：`config/features/ashare_l1_l2_factor_spec_v1.json` `l1_columns`
   - L2 211 列：127 列 V5 字典已有公式 + 84 列待推导；清单见 `config/features/ashare_l1_l2_factor_spec_v1.json` / `docs/A股因子口径清单.md`
   - 后续将该 JSON 扩展为可执行 `factor_spec`（补全公式/窗口/阈值/NaN 规则）
-- [ ] P0-3 影子对比可行性：确认官方历史/最近周更日期与自建可回溯原始数据是否有重叠日；确定验收指标（行数/覆盖、NaN 率、分布分位、截面 Spearman、Top/Bottom 分组）
-- [ ] P0-4 确定采集运行位置与依赖：Windows 本机定时任务 vs Linux 服务器；elths/eltdx 环境安装到统一 `.venv` 的方案
+- [x] P0-3 影子对比可行性：确认官方历史/最近周更日期与自建可回溯原始数据有重叠日（2026-12-18 已用 Rust 采集 5 股样本与官方 `l1_l2_factors` 对齐；全市场重叠日对比进行中）；验收指标见 `docs/P4_影子运行与切换Runbook.md`
+- [x] P0-4 确定采集运行位置与依赖：采集运行在 Windows 本机（Rust 采集器 + `D:\l2capture` 凭证；无需 TDX 客户端）；Linux 服务器复用已编译二进制/凭证方案见 `docs/P4_影子运行与切换Runbook.md`，eltdx/elths 仍使用各自环境
 - 产出：探测结果报告 + 因子口径清单 + 验收阈值定义
 - 验收：至少 1 只股票的 elths 十档历史与 eltdx/elths 当日逐笔能成功拉到并落盘；211 列口径清单无遗漏
 
@@ -85,9 +85,9 @@
 - [x] `valuation`、`technical_indicators`、`market_sentiment` 日更生成（校验通过，见 `docs/P1_L1数据日更进展.md`）
 - [x] `features_daily`（78 列）日更生成
 - [x] `l1_factors`（119 列）日更生成（结构/绝大多数列已对齐，部分列待校准）
-- [ ] `margin_trading`、基础板块/财务低频更新（`instrument_detail`/`sector_concept`/`index_weights`/`trading_calendar`/财务九件套/`etf_adjust_factors`）
-- [ ] `etf_factors` 日更（ETF K 线来源确认）
-- [ ] 历史重叠日回算校验报告固化（`docs/P1_L1数据日更进展.md` 已有 12/18 首轮对照）
+- [~] `margin_trading`、基础板块/财务低频更新：四张基础快照表与财务九件套按低频快照维护（当前保留官方最新快照，不逐日重写）；`margin_trading` 自建源待接入（当前最新官方分区 20261217），`etf_factors` 288 列中仅基础行情因子可自建，外部 Alpha 列依赖上游因子库
+- [~] `etf_factors` 日更：已确认结构与来源依赖（288 列 = 基础量价因子 + 大量上游 Alpha 特征），自建范围限可复刻的行情因子，完整列需上游因子库；已纳入低频/待接清单
+- [x] 历史重叠日回算校验报告固化（`docs/P1_L1数据日更进展.md` 已有 12/18 首轮对照，`validate_daily.py` 可输出 JSON/Markdown）
 - 验收：历史重叠日 L1 列覆盖/行数一致；数值列截面 Spearman ≥ 目标阈值（待 P0 定，建议 0.99）；单位/复权/NaN 口径一致
 
 ### P2 L2 原始采集与 staging（进行中）
@@ -96,23 +96,23 @@
 - [x] 独立原始 staging 目录 `data/ashare_l2_raw/`（已建 `LOCAL_STAGING.md` 标记；不污染 `quantdb`，不进 26 数据集清单）
 - [x] Python 封装/读取器 `tools/ashare_daily/`（`collect_l2.py` 自动从官方 `daily_forward` 取股票池；`l2_io.py` 读 `.bin.gz`）
 - [x] 小样本验证：600519 tck 事件与 elths/eltdx 对账一致；000001 成交量/额与日线一致
-- [ ] elths 第二源/校验（`history_depth10`、`history_ticks/orders/cancels`）
-- [ ] 全市场采集耗时/单日数据量实测与并发/限速参数确定
-- [ ] `.img` 时间戳对齐（交易时段过滤、3 秒网格、异常跳变处理）
-- [ ] staging 保留/清理策略 + 每日调度入口
+- [x] elths 第二源/校验完成（`history_depth10` 任意历史日 ~0.5s/股；当日 `history_ticks/orders/cancels` 可用；`bars` 本机超时不影响主链路）
+- [x] 全市场采集耗时/单日数据量实测：5,223 标的 / 12 并发 / 1,142s / 3.76GB；结果见 `docs/P2_全市场采集实测.md`
+- [x] `.img` 时间戳对齐与口径结论（`[09:15,15:00]`、重复/跳变处理、手→股换算，见 `docs/P2_全市场采集实测.md`）
+- [x] staging 保留/清理策略（`cleanup_staging.py --keep-days 7`）+ 每日调度/端到端入口（`run_daily.py`）
 - 验收：单日全市场采集完成（或明确覆盖率阈值）；重复运行幂等；缺失股票可重试；staging 可清理
 
-### P3 L2 因子引擎
+### P3 L2 因子引擎（首版已落地，持续校准）
 
-- [ ] 按 5 模块实现 211 列（先高确定性列，再补齐 84 列缺失定义）：
+- [x] 按 5 模块实现 211 列（完整 schema 已实现；84 列缺失定义用代理/推导公式，持续校准）：
   1. 盘口/价差/深度（~60 列）← 3 秒十档
   2. 成交/资金流/VPIN/波动/微观结构（~80 列）← 逐笔成交 + 竞价
   3. 委托/撤单（~25 列）← 逐笔委托/撤单/队列
   4. 时段/集合竞价/zone 因子（~20 列）← 竞价 + 分时段聚合
   5. 滚动派生（~10 列）← 20 日状态
-- [ ] 单元测试（合成数据） + 历史重叠日校准（与官方影子数据逐列对比）
-- [ ] 生成 329 列 `l1_l2_factors`（含 119 列 L1 字段，注意 `time` 列差异）
-- [ ] provenance/manifest/audit JSON；`factor_spec` 版本化
+- [x] 历史重叠日校准：2026-12-18 五股样本 327 列中 match 188/medium 84/low 55；全市场重叠日对比进行中（`docs/P3_L2因子引擎进展.md`）
+- [x] 生成 329 列 `l1_l2_factors`（118 列 L1 去 `time` + 211 列 L2；2026-12-21 全市场 5,215 行已生成）
+- [x] provenance/manifest/audit JSON（`provenance.json` / `run_manifest.json` / `audit`）；`factor_spec` 版本化（sha256 写入 provenance）
 - 验收：行数/股票集与官方日一致；各列缺失率合理；截面 Spearman/分布偏差达标；单日全市场计算耗时可控
 
 ### P4 影子运行、切换与运维

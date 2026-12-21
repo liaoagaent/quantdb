@@ -8,25 +8,25 @@ A 股数据自建日更的独立代码包（放在项目内，独立于官方 Qu
 tools/ashare_daily/
   README.md
   collect_l2.py                 # 封装 Rust 采集器：构造股票池 + 调用 ashare-collector
+  build_daily.py                # P1 L1 日更流水线（index/复权/技术/情绪/估值/features/l1）
+  build_l2_daily.py             # L1 + 原始 L2 -> l1_l2_factors（329 列）
+  run_daily.py                  # 端到端日更入口（采集可选 + L1 + L2 + provenance/manifest）
+  validate_daily.py             # 与官方重叠日逐列影子对比（JSON + Markdown）
+  check_daily.py                # 监控/健康检查（分区存在、行数、NaN、原始覆盖）
+  cleanup_staging.py            # staging 清理（默认 dry-run，--delete 才删）
   ashare_daily/
     __init__.py
+    common.py                   # 路径/分区读写/原子写/股票池
     l2_io.py                    # Rust 列式二进制 .bin.gz 的读取/校验/summary
+    index_update.py             # index_daily 用 eltdx 7709 补齐
+    derive.py                   # 复权/技术指标/市场情绪/估值/features_daily
+    l1.py                       # L1 因子引擎（119 列）
+    l2.py                       # L2 因子引擎（211 列）
   tests/
     test_l2_io.py
 ```
 
 Rust 采集器源码在 `tools/ashare_collector/`（构建产物不入库）。
-
-## 当前已实现（阶段 P2 起步）
-
-1. **Rust L2 原始采集器**（`tools/ashare_collector`）：
-   - 数据源：eltdx hishf 历史高频通道（`2020-12` 起；盘后当前交易日亦可取）
-   - 产物：`tck`（逐笔委托/成交/撤单，毫秒时间戳）与 `img`（3 秒十档快照），gzip 压缩列式二进制
-   - 并发、重试、断线重连、断点续跑（跳过已有文件）、manifest/summary 合并
-2. **Python 封装/读取器**（本目录）：
-   - `collect_l2.py`：传入 `--date`，会自动从 `data/quantdb/1_kline_data/daily_forward`
-     取最新 `≤ date` 的分区作为股票池（也可 `--codes` / `--codes-file` 指定），调用 Rust 采集器
-   - `ashare_daily/l2_io.py`：无 eltdx 依赖，直接读 `.bin.gz` 为 numpy/pandas，便于后续因子引擎使用
 
 ## 使用
 
@@ -34,22 +34,35 @@ Rust 采集器源码在 `tools/ashare_collector/`（构建产物不入库）。
 # 1) 构建 Rust 采集器（首次）
 cd tools/ashare_collector && cargo build --release
 
-# 2) 小样本 smoke
+# 2) 小样本 L2 采集 smoke
 python tools/ashare_daily/collect_l2.py --date 20261221 \
   --codes 600519.SH,000001.SZ --workers 2 --out-root data/ashare_l2_raw
 
-# 3) 全市场（股票池来自官方 daily_forward 最新分区）
-python tools/ashare_daily/collect_l2.py --date 20261221 --workers 8
+# 3) 全市场 L2 原始采集（股票池取官方 daily_forward 最新 <= date 分区）
+python tools/ashare_daily/collect_l2.py --date 20261221 --workers 12
 
-# 4) 读取校验
-python -m tools.ashare_daily.ashare_daily.l2_io data/ashare_l2_raw/dt=20261221/tck/600519.SH.bin.gz
-# 或在仓库根目录:
-python tools/ashare_daily/ashare_daily/l2_io.py data/ashare_l2_raw/dt=20261221/img/600519.SH.bin.gz
+# 4) 单独生成 L1 数据集
+python tools/ashare_daily/build_daily.py --date 20261221
+
+# 5) L1 + L2 合并生成 l1_l2_factors（329 列）
+python tools/ashare_daily/build_l2_daily.py --date 20261221 --workers 8
+
+# 6) 端到端日更（官方 daily_unadjusted 到位后执行；--collect 可先采 L2）
+python tools/ashare_daily/run_daily.py --date 20261222 --collect --workers 8 --collect-workers 12
+
+# 7) 与官方重叠日影子对比
+python tools/ashare_daily/validate_daily.py --date 20261218 --dataset l1_l2_factors \
+  --generated temp/shadow_20261218/dt=20261218/data.parquet \
+  --out-json temp/shadow_20261218.json --out-md temp/shadow_20261218.md
+
+# 8) 监控检查 & staging 清理演练
+python tools/ashare_daily/check_daily.py --date 20261221
+python tools/ashare_daily/cleanup_staging.py --keep-days 7
 ```
 
 环境要求：
 - `eltdx` 源码仓库位于相邻目录 `../eltdx`（`tools/ashare_collector` 的 Cargo path 依赖，与现有
-  `tools/tdx_auto_download_and_sync.py` 一致）；
+  `tools/tdx_auto_download_and_sync.py` 一致）；`index_update.py` 依赖 `eltdx` 包可用。
 - L2 凭证目录默认 `D:\l2capture`，可用 `--credentials` 或 `ELTDX_L2_CREDENTIALS` 覆盖；
 - 不需要通达信桌面客户端运行。
 
@@ -57,12 +70,13 @@ python tools/ashare_daily/ashare_daily/l2_io.py data/ashare_l2_raw/dt=20261221/i
 
 - 原始 L2 staging：`data/ashare_l2_raw/dt=YYYYMMDD/{tck,img}/`（本地临时/短期保留，不进 26 个官方
   数据集清单，不写入 `data/quantdb`）
-- 官方/自建最终数据集仍写入 `data/quantdb/...`（P3 因子引擎产出 `l1_factors` / `l1_l2_factors`）
-- 参考：`docs/A股数据自建日更方案.md`、`docs/P0_数据源探测结果.md`、`docs/A股因子口径清单.md`
+- 官方/自建最终数据集仍写入 `data/quantdb/...`（L1/L2 因子 + provenance.json / run_manifest.json）
+- 参考：`docs/A股数据自建日更方案.md`、`docs/P0_数据源探测结果.md`、`docs/A股因子口径清单.md`、
+  `docs/P1_L1数据日更进展.md`、`docs/P3_L2因子引擎进展.md`、`docs/P4_影子运行与切换Runbook.md`
 
-## 后续阶段
+## 各阶段状态
 
-- P1：L1 日更工厂（复权/估值/技术指标/features_daily/l1_factors）
-- P2 剩余：elths 第二源/校验、全市场采集验证、staging 清理策略、每日调度脚本
-- P3：L2 因子引擎（211 列，按模块实现并与官方周更影子对比）
-- P4：影子运行、切换、监控
+- P1：L1 日更工厂已落地并生成 20261221 全市场分区（119 列 `l1_factors` 等 8 个数据集）。
+- P2：Rust L2 采集器已完成全市场单日实测；staging 清理、校验、监控脚本齐备。
+- P3：211 列 L2 因子引擎已实现并与官方 20261218 样本逐列对照（详见进展文档）。
+- P4：影子对比、provenance/manifest、健康检查与切换 runbook 已提供，待连续影子运行后选定 T0。
