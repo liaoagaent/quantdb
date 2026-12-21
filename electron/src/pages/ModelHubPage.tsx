@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Award, BarChart3, Clock3, Compass, Download, Filter, RefreshCw,
+  Award, BarChart3, Clock3, Compass, Download, Filter, HelpCircle, RefreshCw,
   Search, Sparkles, Target, ArrowLeft
 } from 'lucide-react';
-import { Input, Button, Select, Tag, Spin, Empty, Pagination, Modal, message } from 'antd';
+import { Input, Button, Select, Tag, Spin, Empty, Pagination, Modal, Popover, message } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { clsx } from 'clsx';
 import { modelHubService, HubModelItem } from '../services/modelHubService';
 import { ModelHubCard } from './hub/ModelHubCard';
-import { ModelHubDetailDrawer } from './hub/ModelHubDetailDrawer';
+import { ModelHubDetailModal } from './hub/ModelHubDetailModal';
 import { PublishModelModal } from './hub/PublishModelModal';
 import { modelTrainingService, UserModelRecord } from '../services/modelTrainingService';
 
@@ -27,15 +27,20 @@ export const ModelHubPage: React.FC = () => {
   const [selectedAlgo, setSelectedAlgo] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<string>('sharpe');
 
-  // 抽屉与弹窗状态
+  // 弹窗状态
   const [selectedModelForDetail, setSelectedModelForDetail] = useState<HubModelItem | null>(null);
-  const [showDetailDrawer, setShowDetailDrawer] = useState(false);
+  const [showDetailModal, setShowDetailModal] = useState(false);
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [userModels, setUserModels] = useState<UserModelRecord[]>([]);
   const [importingId, setImportingId] = useState<string | null>(null);
   // 导入命名确认框：默认填广场公开名（COS 原始命名），允许用户改名
   const [importTarget, setImportTarget] = useState<HubModelItem | null>(null);
   const [importName, setImportName] = useState('');
+  // 按模型 ID 直接导入（用于 unlisted 私有分享模型）
+  const [showImportByIdModal, setShowImportByIdModal] = useState(false);
+  const [importByIdValue, setImportByIdValue] = useState('');
+  const [importByIdLocalName, setImportByIdLocalName] = useState('');
+  const [importingById, setImportingById] = useState(false);
 
   // 加载广场模型列表
   const fetchHubModels = useCallback(async () => {
@@ -130,6 +135,40 @@ export const ModelHubPage: React.FC = () => {
     }
   };
 
+  const handleImportById = async () => {
+    const hubModelId = importByIdValue.trim();
+    if (!hubModelId) {
+      message.warning('请输入要导入的模型 ID');
+      return;
+    }
+    try {
+      setImportingById(true);
+      const localName = importByIdLocalName.trim() || undefined;
+      message.loading({ content: `正在按模型 ID 导入 ${hubModelId}...`, key: 'hub_import_id' });
+      const result = await modelHubService.importRemoteModel(hubModelId, localName);
+      if (!result?.model_id) {
+        throw new Error('导入返回缺少 model_id');
+      }
+      const displayName = (result as any)?.display_name || localName || hubModelId;
+      message.success({
+        content: result.already_exists
+          ? `模型 "${displayName}" 已存在于本地（${result.model_id}）`
+          : `已导入为本地模型 ${displayName}（${result.model_id}），可在“模型管理”中查看与推理`,
+        key: 'hub_import_id',
+        duration: 5,
+      });
+      setShowImportByIdModal(false);
+      setImportByIdValue('');
+      setImportByIdLocalName('');
+      loadLocalUserModels();
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail || err?.message || '未知异常';
+      message.error({ content: `导入失败: ${detail}`, key: 'hub_import_id' });
+    } finally {
+      setImportingById(false);
+    }
+  };
+
   // 处理点赞
   const handleLike = async (modelId: string) => {
     try {
@@ -142,19 +181,20 @@ export const ModelHubPage: React.FC = () => {
   };
 
   return (
-    <div className="h-full flex flex-col bg-slate-50 overflow-y-auto custom-scrollbar">
+    <div className="h-full flex flex-col bg-[#f4f6f8] overflow-y-auto custom-scrollbar">
       {/* 顶部 Header */}
       <div className="bg-white border-b border-slate-200/80 px-6 pt-7 pb-5 sticky top-0 z-10 shadow-sm">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Button
+              shape="round"
               icon={<ArrowLeft size={16} />}
-              className="rounded-xl border-slate-200 hover:text-indigo-600 font-bold text-xs"
+              className="!rounded-full border-slate-200 text-slate-700 hover:text-indigo-600 font-bold text-xs"
               onClick={() => navigate('/model-registry')}
             >
               返回模型管理
             </Button>
-            <div className="w-9 h-9 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shadow-inner">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center">
               <Compass size={20} />
             </div>
             <div>
@@ -162,12 +202,12 @@ export const ModelHubPage: React.FC = () => {
                 <h1 className="text-lg font-black text-slate-800 tracking-tight !mb-0">
                   社区模型广场 (Model Hub)
                 </h1>
-                <Tag color="blue" className="!rounded-md font-bold text-[10px]">
+                <Tag className="!m-0 !rounded-md !bg-indigo-50 !text-indigo-600 !border-indigo-100 font-bold text-[10px]">
                   QuantDB 开放生态
                 </Tag>
               </div>
-              <p className="text-xs text-slate-400 !mb-0 mt-0.5">
-                浏览、检索并一键导入社区量化策略模型，或将您的训练成果一键分享给全网开发者
+              <p className="text-xs text-slate-500 !mb-0 mt-0.5">
+                浏览、检索并一键导入社区量化策略模型，支持点击任意模型弹窗查看完整净值曲线、评估参数与因子清单
               </p>
             </div>
           </div>
@@ -181,19 +221,21 @@ export const ModelHubPage: React.FC = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onPressEnter={() => { setPage(1); fetchHubModels(); }}
-              className="rounded-xl w-64 text-xs h-9"
+              className="rounded-lg w-64 text-xs h-9"
             />
             <Button
               type="primary"
+              shape="round"
               icon={<Sparkles size={14} />}
-              className="rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold text-xs h-9 border-none shadow-sm flex items-center gap-1"
+              className="!rounded-full bg-indigo-600 hover:bg-indigo-700 font-bold text-xs h-9 border-none shadow-sm flex items-center gap-1"
               onClick={() => setShowPublishModal(true)}
             >
               发布我的模型
             </Button>
             <Button
+              shape="circle"
               icon={<RefreshCw size={14} className={loading ? 'animate-spin' : ''} />}
-              className="rounded-xl h-9 border-slate-200"
+              className="!rounded-full h-9 w-9 border-slate-200 text-slate-600"
               onClick={() => fetchHubModels()}
               title="刷新广场"
             />
@@ -228,21 +270,38 @@ export const ModelHubPage: React.FC = () => {
               ]}
             />
 
-            {/* 算法过滤 */}
+            {/* 算法过滤（覆盖广场全部已上线模型架构） */}
             <Select
               size="small"
               value={selectedAlgo}
               onChange={(v) => { setSelectedAlgo(v); setPage(1); }}
-              className="min-w-32 font-medium"
+              className="min-w-36 font-medium"
               options={[
                 { value: 'ALL', label: '全部算法架构' },
-                { value: 'CatBoost', label: 'CatBoost 决策树' },
-                { value: 'LightGBM', label: 'LightGBM 梯度提升' },
-                { value: 'XGBoost', label: 'XGBoost 模型' },
-                { value: 'GRU', label: 'GRU 深度时序' },
-                { value: 'LSTM', label: 'LSTM 长短记忆' },
+                { value: 'lightgbm', label: 'LightGBM 梯度提升' },
+                { value: 'xgboost', label: 'XGBoost 梯度提升' },
+                { value: 'catboost', label: 'CatBoost 决策树' },
+                { value: 'random_forest', label: 'Random Forest' },
+                { value: 'transformer', label: 'Transformer 时序' },
+                { value: 'tabnet', label: 'TabNet 表格网络' },
+                { value: 'alstm', label: 'ALSTM 注意力循环' },
+                { value: 'nativetft', label: 'NativeTFT 时序融合' },
+                { value: 'gru', label: 'GRU 深度时序' },
+                { value: 'lstm', label: 'LSTM 长短记忆' },
+                { value: 'tcn', label: 'TCN 时间卷积' },
               ]}
             />
+
+            <span className="h-4 w-px bg-slate-200 hidden sm:inline-block" />
+
+            <Button
+              size="small"
+              icon={<Download size={12} />}
+              className="!rounded-lg border-slate-200 text-slate-700 hover:!text-indigo-600 hover:!border-indigo-200 font-medium text-xs inline-flex items-center gap-1 px-2.5"
+              onClick={() => setShowImportByIdModal(true)}
+            >
+              按模型 ID 导入
+            </Button>
           </div>
 
           {/* 右侧排序方式 */}
@@ -293,7 +352,7 @@ export const ModelHubPage: React.FC = () => {
               <h3 className="text-base font-black text-slate-700 !mb-1">模型广场暂时不可用</h3>
               <p className="text-xs text-slate-400 !mb-0">未展示示例数据。请检查 QuantDB 服务配置后重试。</p>
             </div>
-            <Button icon={<RefreshCw size={14} />} className="rounded-xl font-bold mt-2" onClick={fetchHubModels}>
+            <Button shape="round" icon={<RefreshCw size={14} />} className="!rounded-full font-bold mt-2" onClick={fetchHubModels}>
               重新连接
             </Button>
           </div>
@@ -308,8 +367,9 @@ export const ModelHubPage: React.FC = () => {
             </div>
             <Button
               type="primary"
+              shape="round"
               icon={<Sparkles size={14} />}
-              className="rounded-xl bg-indigo-600 font-bold mt-2"
+              className="!rounded-full bg-indigo-600 hover:bg-indigo-700 font-bold mt-2 border-none"
               onClick={() => setShowPublishModal(true)}
             >
               发布我的第一个模型
@@ -324,7 +384,7 @@ export const ModelHubPage: React.FC = () => {
                   model={model}
                   onViewDetail={(m) => {
                     setSelectedModelForDetail(m);
-                    setShowDetailDrawer(true);
+                    setShowDetailModal(true);
                   }}
                   onImport={openImportModal}
                   onLike={handleLike}
@@ -353,15 +413,16 @@ export const ModelHubPage: React.FC = () => {
         )}
       </div>
 
-      {/* ═══ 详情抽屉 ═══ */}
-      <ModelHubDetailDrawer
+      {/* ═══ 居中详情弹窗（全量数据 + 净值曲线） ═══ */}
+      <ModelHubDetailModal
         model={selectedModelForDetail}
-        open={showDetailDrawer}
+        open={showDetailModal}
         onClose={() => {
-          setShowDetailDrawer(false);
+          setShowDetailModal(false);
           setSelectedModelForDetail(null);
         }}
         onImport={openImportModal}
+        onLike={handleLike}
         importing={importingId === selectedModelForDetail?.id}
       />
 
@@ -396,6 +457,50 @@ export const ModelHubPage: React.FC = () => {
         </p>
       </Modal>
 
+      {/* ═══ 按模型 ID 导入弹窗 ═══ */}
+      <Modal
+        open={showImportByIdModal}
+        title="按模型 ID 导入到本地模型库"
+        okText="确认导入"
+        cancelText="取消"
+        confirmLoading={importingById}
+        onCancel={() => {
+          if (!importingById) {
+            setShowImportByIdModal(false);
+          }
+        }}
+        onOk={handleImportById}
+      >
+        <div className="space-y-3 pt-1">
+          <div>
+            <div className="text-xs font-semibold text-slate-700 mb-1">
+              广场模型 ID <span className="text-red-500">*</span>
+            </div>
+            <Input
+              value={importByIdValue}
+              onChange={(e) => setImportByIdValue(e.target.value)}
+              onPressEnter={() => void handleImportById()}
+              placeholder="例如：mdl_lightgbm_20261218_1f5ba344"
+              className="rounded-lg font-mono text-xs"
+            />
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-slate-700 mb-1">本地展示名（可选）</div>
+            <Input
+              value={importByIdLocalName}
+              onChange={(e) => setImportByIdLocalName(e.target.value)}
+              onPressEnter={() => void handleImportById()}
+              placeholder="留空则默认使用模型在广场的原始名称"
+              maxLength={64}
+              className="rounded-lg text-xs"
+            />
+          </div>
+          <p className="text-[11px] text-slate-400 !mb-0">
+            适用于未在公有广场展示、仅通过模型 ID 分享的模型；导入后可在“模型管理”中直接推理或回测。
+          </p>
+        </div>
+      </Modal>
+
       {/* ═══ 发布模型弹窗 ═══ */}
       <PublishModelModal
         open={showPublishModal}
@@ -406,6 +511,52 @@ export const ModelHubPage: React.FC = () => {
           loadLocalUserModels();
         }}
       />
+
+      {/* ═══ 左下角悬浮评估方法说明 ═══ */}
+      <div className="fixed left-6 bottom-6 z-30">
+        <Popover
+          placement="topLeft"
+          trigger={['hover', 'click']}
+          overlayInnerStyle={{ borderRadius: 16, padding: 16, maxWidth: 360 }}
+          title={
+            <div className="flex items-center gap-1.5 text-sm font-black text-slate-800 pb-1 border-b border-slate-100">
+              <HelpCircle size={15} className="text-indigo-600" />
+              <span>模型广场统一评估方法</span>
+            </div>
+          }
+          content={
+            <div className="space-y-2.5 text-xs text-slate-600 leading-relaxed pt-1">
+              <div>
+                <span className="font-bold text-slate-800">1. 统一评估区间：</span>
+                当前评估起始日期为 2026 年 1 月，每周末评估最新收益。
+              </div>
+              <div>
+                <span className="font-bold text-slate-800">2. 统一策略与成交：</span>
+                采用默认 <code className="px-1 py-0.5 bg-slate-100 rounded text-[11px]">standard_topk</code>（持仓 10 只），T+1 开盘价成交，杜绝前视偏差。
+              </div>
+              <div>
+                <span className="font-bold text-slate-800">3. 每日平滑换仓：</span>
+                每日调仓，按预测周期控制单日换手上限（T+1 全换 / T+3 换 30% / T+5 换 20% / T+10 换 10%），消除单起点调仓相位运气。
+              </div>
+              <div>
+                <span className="font-bold text-slate-800">4. 真实交易成本：</span>
+                含 A 股标准佣金（万 2.5，最低 5 元）、卖出印花税（万 5）、过户费及万 5 冲击滑点，按统一标准回测口径评估。
+              </div>
+              <div className="pt-1 border-t border-slate-100 text-[11px] text-slate-400">
+                为保证横向可比，创作者上传时不采信自跑回测数据，所有广场回测指标与净值曲线均由平台统一回测生成。
+              </div>
+            </div>
+          }
+        >
+          <button
+            type="button"
+            aria-label="查看模型广场评估方法"
+            className="w-10 h-10 rounded-full bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 hover:border-indigo-300 shadow-sm flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <HelpCircle size={18} />
+          </button>
+        </Popover>
+      </div>
     </div>
   );
 };

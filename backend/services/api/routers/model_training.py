@@ -1311,6 +1311,28 @@ async def trigger_backfill(
     cov = await get_inference_coverage(model_id, current_user)
     gaps: list[str] = list(cov.get("gap_dates") or [])
     if not gaps:
+        if cov.get("reason"):
+            reason_msg = str(cov["reason"])
+            return {
+                "task_id": None,
+                "status": "failed",
+                "message": reason_msg,
+                "error": reason_msg,
+                "gap": 0,
+            }
+        if cov.get("factor_stale"):
+            cutoff = cov.get("data_cutoff_date") or "—"
+            latest_td = cov.get("latest_trade_date") or "—"
+            stale_msg = (
+                f"QuantDB 因子仅更新至 {cutoff}，尚未覆盖最新交易日 {latest_td}，请先同步市场数据"
+            )
+            return {
+                "task_id": None,
+                "status": "failed",
+                "message": stale_msg,
+                "error": stale_msg,
+                "gap": 0,
+            }
         return {"task_id": None, "status": "completed", "message": "已是最新", "gap": 0}
     task_id = f"backfill_{uuid.uuid4().hex[:8]}"
     _backfill_tasks[task_id] = {
@@ -3756,15 +3778,24 @@ def _read_stock_pred_history(
     """
     import time as _time
 
-    cache_key = f"{storage_path}|{code6}|{cutoff.isoformat()}|{anchor.isoformat() if anchor else ''}"
-    hit = _PRED_HIST_CACHE.get(cache_key)
-    if hit and _time.time() - hit[0] < _PRED_HIST_TTL:
-        return hit[1]
-
     items: list[dict[str, Any]] = []
     parquet_file = next(
         (p for p in _resolve_pred_candidates(storage_path) if p.is_file()), None
     )
+    # 缓存键必须包含 pred.parquet mtime：每日推理合并会整文件重写同一路径，
+    # 仅按 storage_path 缓存会继续返回旧分数直到 TTL 过期。
+    try:
+        file_mtime_ns = parquet_file.stat().st_mtime_ns if parquet_file else 0
+    except OSError:
+        file_mtime_ns = 0
+    cache_key = (
+        f"{storage_path}|{file_mtime_ns}|{code6}|{cutoff.isoformat()}|"
+        f"{anchor.isoformat() if anchor else ''}"
+    )
+    hit = _PRED_HIST_CACHE.get(cache_key)
+    if hit and _time.time() - hit[0] < _PRED_HIST_TTL:
+        return hit[1]
+
     if parquet_file:
         try:
             import duckdb
@@ -3892,6 +3923,337 @@ async def _load_stock_pred_history(
         anchor,
     )
     return (items or []), model
+
+
+async def _resolve_daily_signal_run(
+    session,
+    *,
+    tenant_id: str,
+    user_id: str,
+    data_date: date,
+    model_id: str | None = None,
+    run_id: str | None = None,
+) -> dict[str, Any]:
+    """解析某个数据日（T）用于读取全市场信号的单一推理批次。
+
+    优先级：显式 run_id > 指定 model_id 的最新批次 > 默认模型的最新批次
+    > 当日最近写入的已完成非兜底批次（与模拟盘 SignalLoader 口径一致）。
+    """
+    cols = (
+        "r.run_id, r.model_id, r.data_trade_date, r.prediction_trade_date, "
+        "r.status, r.created_at"
+    )
+    base_params = {
+        "tid": tenant_id,
+        "uid": user_id,
+        "data_date": data_date,
+    }
+    if run_id:
+        row = (
+            (
+                await session.execute(
+                    text(
+                        f"SELECT {cols} FROM qm_model_inference_runs r "
+                        "WHERE r.run_id = :run_id AND r.tenant_id = :tid "
+                        "AND r.user_id = :uid LIMIT 1"
+                    ),
+                    {**base_params, "run_id": run_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="推理批次不存在")
+        actual_date = str(row.get("data_trade_date") or "")[:10]
+        if actual_date and actual_date != data_date.isoformat():
+            raise HTTPException(status_code=404, detail="该推理批次不属于指定日期")
+        return dict(row)
+
+    if model_id:
+        row = (
+            (
+                await session.execute(
+                    text(
+                        f"SELECT {cols} FROM qm_model_inference_runs r "
+                        "WHERE r.tenant_id = :tid AND r.user_id = :uid "
+                        "AND r.data_trade_date = :data_date "
+                        "AND r.model_id = :model_id "
+                        "AND r.status = 'completed' "
+                        "AND COALESCE(r.fallback_used, FALSE) = FALSE "
+                        "ORDER BY r.created_at DESC LIMIT 1"
+                    ),
+                    {**base_params, "model_id": model_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not row:
+            raise HTTPException(
+                status_code=404,
+                detail=f"日期 {data_date.isoformat()} 无模型 {model_id} 的推理结果",
+            )
+        return dict(row)
+
+    # 默认模型（与 signal_loader._DEFAULT_MODEL_BATCH_SQL 同口径）
+    row = (
+        (
+            await session.execute(
+                text(
+                    f"SELECT {cols} FROM qm_model_inference_runs r "
+                    "JOIN qm_user_models m "
+                    "  ON m.tenant_id = r.tenant_id AND m.user_id = r.user_id "
+                    " AND m.is_default = TRUE "
+                    " AND m.status IN ('ready', 'active') "
+                    " AND COALESCE((m.metadata_json->>'system_default')::boolean, FALSE) = FALSE "
+                    " AND r.model_id = m.model_id "
+                    "WHERE r.tenant_id = :tid AND r.user_id = :uid "
+                    "AND r.data_trade_date = :data_date "
+                    "AND r.status = 'completed' "
+                    "AND COALESCE(r.fallback_used, FALSE) = FALSE "
+                    "ORDER BY r.created_at DESC LIMIT 1"
+                ),
+                base_params,
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row:
+        return dict(row)
+
+    # 兜底：当日最近写入的已完成非兜底批次
+    row = (
+        (
+            await session.execute(
+                text(
+                    f"SELECT {cols} FROM qm_model_inference_runs r "
+                    "WHERE r.tenant_id = :tid AND r.user_id = :uid "
+                    "AND r.data_trade_date = :data_date "
+                    "AND r.status = 'completed' "
+                    "AND COALESCE(r.fallback_used, FALSE) = FALSE "
+                    "ORDER BY r.created_at DESC LIMIT 1"
+                ),
+                base_params,
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not row:
+        raise HTTPException(
+            status_code=404, detail=f"日期 {data_date.isoformat()} 无可用推理结果"
+        )
+    return dict(row)
+
+
+@router.get(
+    "/inference/signals", summary="按日期读取每日历史信号（数据日 T，用户态）"
+)
+async def get_daily_inference_signals(
+    date_str: str = Query(..., alias="date", description="数据日（data_trade_date）YYYY-MM-DD"),
+    model_id: str | None = Query(None, description="模型ID，缺省用默认模型"),
+    run_id: str | None = Query(None, description="显式指定推理批次"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(200, ge=1, le=1000),
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    """按数据日 T 读取某日全市场信号截面。
+
+    主数据源为模型目录 pred.parquet（训练生成的全量历史分数，覆盖完整历史），
+    model_id 缺省取用户默认模型；无 pred.parquet / 该日无数据时回退
+    engine_signal_scores 批次。显式传 run_id 时直接读对应批次。
+
+    engine_signal_scores.trade_date 是信号生效日（T+1），按数据日查询需通过
+    qm_model_inference_runs.data_trade_date 定位批次；返回同时带生效日
+    prediction_trade_date，避免日期口径错位。
+    """
+    from backend.shared.stock_utils import StockCodeUtil
+
+    tenant_id, user_id = _owner_scope(current_user)
+    try:
+        data_date = date.fromisoformat(str(date_str or "").strip()[:10])
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail="date 格式应为 YYYY-MM-DD") from exc
+
+    name_map: dict[str, str] = {}
+    try:
+        name_map = _load_quantdb_stock_names()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("按日期信号回填 QuantDB 股票简称失败: %s", exc)
+
+    # ── 主源：模型目录 pred.parquet 单日截面（覆盖全量历史，不受批次保留期限制）──
+    selected_model: dict[str, Any] | None = None
+    if not run_id:
+        try:
+            if model_id:
+                selected_model = await model_registry_service.get_model(
+                    tenant_id=tenant_id, user_id=user_id, model_id=model_id
+                )
+            else:
+                selected_model = await model_registry_service.get_default_model(
+                    tenant_id=tenant_id, user_id=user_id
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("按日期信号解析模型失败: %s", exc)
+            selected_model = None
+        storage_path = str((selected_model or {}).get("storage_path") or "").strip()
+        if selected_model and storage_path:
+            pred_rows: list[dict[str, Any]] = []
+            try:
+                from backend.services.api.routers.research_service import (
+                    _read_model_pred_day,
+                )
+
+                pred_rows = await asyncio.to_thread(
+                    _read_model_pred_day, storage_path, data_date.isoformat()
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "按日期信号读取 pred.parquet 失败 model=%s date=%s: %s",
+                    selected_model.get("model_id"),
+                    data_date.isoformat(),
+                    exc,
+                )
+                pred_rows = []
+            if pred_rows:
+                total = len(pred_rows)
+                offset = (page - 1) * page_size
+                page_rows = pred_rows[offset : offset + page_size]
+                items: list[dict[str, Any]] = []
+                for idx, row in enumerate(page_rows):
+                    canonical = str(row.get("symbol") or "").strip()
+                    items.append(
+                        {
+                            "symbol": canonical,
+                            "stock_name": name_map.get(canonical, ""),
+                            "fusion_score": float(row.get("score")),
+                            "light_score": None,
+                            "tft_score": None,
+                            "score_rank": int(row.get("rank")),
+                            "signal_side": None,
+                            "expected_price": None,
+                            "quality": None,
+                            "created_at": None,
+                            "display_rank": offset + idx + 1,
+                            "source": "pred_parquet",
+                        }
+                    )
+                resolved_model_id = str(selected_model.get("model_id") or model_id or "")
+                prediction_date = ""
+                try:
+                    import exchange_calendars as xcals
+
+                    nxt = xcals.get_calendar("XSHG").next_session(data_date)
+                    prediction_date = (
+                        nxt.date().isoformat() if hasattr(nxt, "date") else str(nxt)[:10]
+                    )
+                except Exception:  # noqa: BLE001
+                    prediction_date = ""
+                data_date_str = data_date.isoformat()
+                return {
+                    "date": data_date_str,
+                    "data_trade_date": data_date_str,
+                    "prediction_trade_date": prediction_date,
+                    "run_id": f"pred_parquet_{resolved_model_id}",
+                    "model_id": resolved_model_id,
+                    "status": "completed",
+                    "source": "pred_parquet",
+                    "total": total,
+                    "page": page,
+                    "page_size": page_size,
+                    "items": items,
+                }
+
+    # pred.parquet 缺失时回退 engine_signal_scores：已解析到默认模型时必须锁定该模型，
+    # 不能再退化成「当日任意模型批次」，否则切换默认模型后会读到其他模型的旧信号。
+    fallback_model_id = (
+        model_id
+        if model_id
+        else (
+            str(selected_model.get("model_id") or "")
+            if selected_model
+            else None
+        )
+    )
+
+    async with get_session(read_only=True) as session:
+        run = await _resolve_daily_signal_run(
+            session,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            data_date=data_date,
+            model_id=fallback_model_id,
+            run_id=run_id,
+        )
+        selected_run_id = str(run.get("run_id") or "")
+        params = {
+            "tid": tenant_id,
+            "uid": user_id,
+            "run_id": selected_run_id,
+        }
+        total = int(
+            (
+                await session.execute(
+                    text(
+                        "SELECT COUNT(*) FROM engine_signal_scores "
+                        "WHERE tenant_id = :tid AND user_id = :uid AND run_id = :run_id"
+                    ),
+                    params,
+                )
+            ).scalar()
+            or 0
+        )
+        offset = (page - 1) * page_size
+        rows = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT symbol, fusion_score, light_score, tft_score, "
+                        "score_rank, signal_side, expected_price, quality, created_at "
+                        "FROM engine_signal_scores "
+                        "WHERE tenant_id = :tid AND user_id = :uid AND run_id = :run_id "
+                        "ORDER BY fusion_score DESC NULLS LAST, symbol ASC "
+                        "LIMIT :limit OFFSET :offset"
+                    ),
+                    {**params, "limit": page_size, "offset": offset},
+                )
+            )
+            .mappings()
+            .all()
+        )
+
+    items = []
+    for idx, row in enumerate(rows):
+        item = dict(row or {})
+        raw_symbol = str(item.get("symbol") or "").strip()
+        try:
+            canonical = StockCodeUtil.normalize(raw_symbol) or raw_symbol
+        except Exception:  # noqa: BLE001
+            canonical = raw_symbol
+        item["symbol"] = canonical
+        item["stock_name"] = name_map.get(canonical, "")
+        item["display_rank"] = offset + idx + 1
+        item["source"] = "engine_signal_scores"
+        if item.get("created_at") is not None:
+            item["created_at"] = item["created_at"].isoformat()
+        items.append(item)
+
+    data_date_str = data_date.isoformat()
+    return {
+        "date": data_date_str,
+        "data_trade_date": data_date_str,
+        "prediction_trade_date": str(run.get("prediction_trade_date") or "")[:10],
+        "run_id": selected_run_id,
+        "model_id": str(run.get("model_id") or ""),
+        "status": str(run.get("status") or ""),
+        "source": "engine_signal_scores",
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": items,
+    }
 
 
 @router.get(

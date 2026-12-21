@@ -12,7 +12,7 @@
 
 选股：
     保留 Top-K + n_drop 低换手轮动（n_drop=0 时只替换跌出榜单的持仓，正数限制替换数量），
-    并沿用涨跌停/停牌过滤与账户止损。
+    并沿用涨跌停/停牌过滤。
 
 均分口径：
     当日全部有预测股票的 pred 均值（与「大盘分析 → 全市场均分时序」一致，
@@ -41,7 +41,7 @@ class DynamicPositionTopkStrategy(RedisWeightStrategy):
 
     def __init__(self, *args, **kwargs):
         self.selection_topk = max(1, int(kwargs.pop("topk", 10)))
-        self.n_drop = max(0, int(kwargs.pop("n_drop", 0)))
+        self.n_drop = max(0, int(kwargs.pop("n_drop", 2)))
         if self.n_drop == 0:
             kwargs.setdefault("order_generator_cls_or_obj", RotationOrderGenerator)
         self.score_threshold = float(kwargs.pop("score_threshold", 0.0))
@@ -79,8 +79,6 @@ class DynamicPositionTopkStrategy(RedisWeightStrategy):
     def generate_target_weight_position(
         self, score, current=None, trade_exchange=None, *args, **kwargs
     ):
-        if self.check_account_stop_loss():
-            return {}
         if score is None:
             return None
         if isinstance(score, pd.DataFrame):
@@ -124,8 +122,8 @@ STRATEGY_CONFIG = {
     "kwargs": {
         "signal": "<PRED>",
         "topk": 10,
-        "n_drop": 0,
-        "rebalance_days": 5,
+        "n_drop": 2,
+        "rebalance_days": 1,
         "dynamic_exposure": True,
         "score_threshold": 0.0,
         "pos_up": 1.0,

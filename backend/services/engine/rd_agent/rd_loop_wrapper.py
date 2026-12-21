@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import pickle
@@ -20,9 +21,13 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import pyarrow.parquet as pq
+
+from backend.shared.stock_utils import StockCodeUtil
 
 from .market_adapters import get_adapter, list_markets
 from .market_adapters.base import MarketAdapter
+from .mining_inputs import configure_rdagent, scope_panel
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +101,7 @@ class RDLoopWrapper:
         if self.adapter is None:
             raise ValueError(f"Unknown market: {market}. Available: {[m['market_id'] for m in list_markets()]}")
         self.market = market
+        self._qlib_market: str | list[str] | None = None
         self._loop = None
         self._running = False
         self._cancelled = False
@@ -113,10 +119,6 @@ class RDLoopWrapper:
             "LOG_TRACE_PATH": task_log_dir,
             "PYTHONPATH": os.getenv("PYTHONPATH") or "/app",
         }
-        # 设置数据文件路径环境变量
-        data_file = "/app/alphaagent/scenarios/qlib/experiment/factor_data_template/daily_pv_all.h5"
-        if os.path.exists(data_file):
-            env["FACTOR_DATA_PATH"] = data_file
         # Ensure critical LLM settings are present
         if not env.get("OPENAI_BASE_URL"):
             env["OPENAI_BASE_URL"] = os.getenv("OPENAI_BASE_URL", "")
@@ -132,10 +134,16 @@ class RDLoopWrapper:
         env["CHAT_STREAM"] = "false"
         # 回测数据从 2016 年开始 (默认 2008 太慢)
         env.setdefault("QLIB_FACTOR_TRAIN_START", os.getenv("QLIB_FACTOR_TRAIN_START", "2016-01-01"))
+        env.setdefault("QLIB_FACTOR_TRAIN_END", "2020-12-31")
         env.setdefault("QLIB_FACTOR_VALID_START", os.getenv("QLIB_FACTOR_VALID_START", "2021-01-01"))
         env.setdefault("QLIB_FACTOR_VALID_END", os.getenv("QLIB_FACTOR_VALID_END", "2022-12-31"))
         env.setdefault("QLIB_FACTOR_TEST_START", os.getenv("QLIB_FACTOR_TEST_START", "2023-01-01"))
         env.setdefault("QLIB_FACTOR_TEST_END", os.getenv("QLIB_FACTOR_TEST_END", "2025-12-31"))
+        for segment in ("TRAIN", "VALID", "TEST"):
+            start = env[f"QLIB_FACTOR_{segment}_START"]
+            end = env[f"QLIB_FACTOR_{segment}_END"]
+            if date.fromisoformat(start) > date.fromisoformat(end):
+                raise ValueError(f"Qlib {segment} 区间无效: {start} ~ {end}")
         # 因子处理并行数
         env.setdefault("MULTI_PROC_N", os.getenv("MULTI_PROC_N", "4"))
         # 补齐 RD-Agent litellm 后端需要的 LITELLM_ 前缀变量（deepseek 优先）
@@ -211,10 +219,11 @@ class RDLoopWrapper:
 
     def _create_loop(self):
         """创建 FactorRDLoop 实例"""
-        from rdagent.app.qlib_rd_loop.conf import FactorBasePropSetting
         from rdagent.app.qlib_rd_loop.factor import FactorRDLoop
         from rdagent.core.utils import import_class
+        from rdagent.scenarios.qlib.experiment.workspace import QlibFBWorkspace
 
+        configure_rdagent(QlibFBWorkspace, self._qlib_market)
         # 注入中文指令
         self._patch_prompts_for_chinese()
 
@@ -274,11 +283,6 @@ class RDLoopWrapper:
             # 创建 RDLoop
             self._loop = self._create_loop()
 
-            # 注入 base_features_path（L1/L2 因子集供 LLM 参考）
-            base_features_path = getattr(self, "_base_features_path", None)
-            if base_features_path:
-                self._loop._init_base_features(base_features_path)
-                logger.info("[%s] Loaded base features from %s", self.market, base_features_path)
             step_count = len(self._loop.steps)
             total_steps = loop_n * step_count
 
@@ -409,6 +413,17 @@ class RDLoopWrapper:
         else:
             self._copy_panel_source(source_all, target_all, source_debug, target_debug)
 
+        if not Path(target_all).is_file():
+            raise FileNotFoundError(f"[{self.market}] 缺少挖掘数据面板: {target_all}")
+        if self.market == "a_share":
+            self._qlib_market = scope_panel(
+                Path(target_all), Path(target_debug),
+                os.getenv("QLIB_FACTOR_UNIVERSE", "all_a"),
+            )
+        if not Path(target_debug).is_file():
+            raise FileNotFoundError(f"[{self.market}] 缺少调试面板: {target_debug}")
+        os.environ["FACTOR_DATA_PATH"] = os.path.abspath(target_all)
+
         # Ensure Qlib provider_uri data is available at ~/.qlib/qlib_data/<market>
         qlib_source = market_cfg["qlib_source"]
         qlib_target_name = market_cfg["qlib_target_name"]
@@ -473,37 +488,34 @@ class RDLoopWrapper:
             os.makedirs(data_dir, exist_ok=True)
             bf_path = self.adapter.generate_base_factors_json(data_dir)
             if bf_path:
-                self._base_features_path = data_dir
-                logger.info("[%s] base_factors.json ready at %s", self.market, data_dir)
-            else:
-                self._base_features_path = None
-        else:
-            self._base_features_path = None
+                # 中文说明仅供 LLM 参考。_init_base_features 会把说明当成
+                # 可执行的 Qlib 表达式并覆盖内置 ALPHA20，导致基准回测失败。
+                examples = json.loads(Path(bf_path).read_text(encoding="utf-8"))
+                notes = [
+                    f"- {name}: {expr}"
+                    for name, expr in examples.items()
+                    if name.startswith("L2_")
+                ]
+                Path(target_debug).with_name("references.md").write_text(
+                    "# L2 ideas for implementation with available columns\n"
+                    + "\n".join(notes),
+                    encoding="utf-8",
+                )
 
     def _copy_panel_source(self, source_all, target_all, source_debug, target_debug):
-        """从预生成的 parquet（或历史遗留 h5 自动转 parquet）复制到任务目录。"""
+        """仅接受预生成的 Parquet 面板，原子替换以保护共享缓存。"""
         for target, source in [(target_all, source_all), (target_debug, source_debug)]:
-            actual_source = source
-            if not os.path.exists(actual_source) and source.endswith(".parquet"):
-                legacy_h5 = source[:-8] + ".h5"
-                if os.path.exists(legacy_h5):
-                    actual_source = legacy_h5
-            if not os.path.exists(actual_source):
+            if not Path(source).is_file():
                 logger.warning("[%s] Source data file not found: %s", self.market, source)
                 continue
-            target_dir = os.path.dirname(target)
-            os.makedirs(target_dir, exist_ok=True)
-            if not os.path.exists(target) or os.path.getmtime(actual_source) > os.path.getmtime(target):
-                try:
-                    if actual_source.endswith(".h5") and target.endswith(".parquet"):
-                        df_legacy = pd.read_hdf(actual_source)
-                        df_legacy.to_parquet(target, index=True)
-                        logger.info("[%s] Converted legacy h5 to parquet: %s -> %s", self.market, actual_source, target)
-                    else:
-                        shutil.copy2(actual_source, target)
-                        logger.info("[%s] Copied data file: %s -> %s", self.market, actual_source, target)
-                except Exception as e:
-                    logger.warning("[%s] Failed to prepare data file %s: %s", self.market, target, e)
+            dst = Path(target)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_suffix(".parquet.tmp")
+            try:
+                shutil.copy2(source, tmp)
+                os.replace(tmp, dst)
+            finally:
+                tmp.unlink(missing_ok=True)
 
     @staticmethod
     def _resolve_quantdb_dir() -> str | None:
@@ -554,13 +566,17 @@ class RDLoopWrapper:
         Returns:
             True if parquet panel was generated/already current, False on failure.
         """
+        start_d = min(
+            date(2016, 1, 1),
+            date.fromisoformat(os.getenv("QLIB_FACTOR_TRAIN_START", "2016-01-01")),
+        )
         cache_dir = os.path.join(quantdb_dir, ".panel_cache")
         cache_path = os.path.join(
             cache_dir, "daily_pv_debug.parquet" if debug else "daily_pv_all.parquet"
         )
 
         # 共享缓存命中：直接链接到任务目录（避免重复生成）
-        if os.path.exists(cache_path) and self._panel_cache_fresh(quantdb_dir, cache_path):
+        if self._panel_cache_fresh(quantdb_dir, cache_path, start_d):
             logger.info("[%s] panel cache hit: %s", self.market, cache_path)
             self._link_panel(cache_path, output_path)
             return True
@@ -578,7 +594,7 @@ class RDLoopWrapper:
                 lock_fh = None
 
             # 持锁后二次校验，避免并发任务重复全量重建
-            if os.path.exists(cache_path) and self._panel_cache_fresh(quantdb_dir, cache_path):
+            if self._panel_cache_fresh(quantdb_dir, cache_path, start_d):
                 logger.info("[%s] panel cache hit after lock: %s", self.market, cache_path)
                 self._link_panel(cache_path, output_path)
                 return True
@@ -602,89 +618,19 @@ class RDLoopWrapper:
                 # Debug 模式：只取少量 symbol
                 symbols = symbols[:50]
 
-            import numpy as np
-
-            symbols = [str(s) for s in symbols]
-            start_d, end_d = date(2020, 1, 1), date.today()
-
-            # 批量读取：一次查全部 symbol，避免逐股票 N 次分区扫描
-            # （早期实现对 ~5400 只股票各查 2 次，单次生成需 40 分钟以上）
-            df = hub.fetch_daily_kline_batch(symbols, start_d, end_d, adjust="qfq")
-            if df is None or df.empty:
-                logger.error("[%s] No K-line data read from QuantDB", self.market)
-                return self._use_stale_cache(cache_path, output_path)
-            df_unadj = hub.fetch_daily_kline_batch(symbols, start_d, end_d, adjust="none")
-
-            # 前复权价可能为负（高分红股票多年除权后 qfq 价转负），会污染 Qlib 因子
-            # 计算，这里整体剔除这些行。
-            valid = df["close"].to_numpy(dtype="float64") > 0
-            dropped = int((~valid).sum())
-            if dropped:
-                logger.warning(
-                    "[%s] Dropped %d rows with non-positive qfq close (negative 前复权价)",
-                    self.market,
-                    dropped,
-                )
-                df = df.loc[valid].reset_index(drop=True)
-            if df.empty:
-                logger.error("[%s] No positive-price K-line rows from QuantDB", self.market)
-                return self._use_stale_cache(cache_path, output_path)
-
-            # 按 (symbol, trade_date) 对齐不复权收盘价以计算 $factor
-            if df_unadj is not None and not df_unadj.empty:
-                unadj = df_unadj[["symbol", "trade_date", "close"]].rename(
-                    columns={"close": "_close_unadj"}
-                )
-                df = df.merge(unadj, on=["symbol", "trade_date"], how="left")
-                factor = np.where(
-                    df["_close_unadj"].to_numpy(dtype="float64", na_value=0.0) > 0,
-                    df["close"].to_numpy(dtype="float64")
-                    / df["_close_unadj"].to_numpy(dtype="float64", na_value=1.0),
-                    1.0,
-                )
-            else:
-                factor = np.ones(len(df))
-
-            # 合并 QuantDB 富化列（技术指标/估值/资金流/筹码等），供因子直接引用
-            df = self._merge_enrich(
-                df, hub, start_d, end_d, None if not debug else symbols
-            )
-
-            instruments = [self._to_qlib_symbol(str(s)) for s in df["symbol"]]
-            data: dict[str, Any] = {
-                "$open": df["open"].to_numpy(dtype="float64"),
-                "$high": df["high"].to_numpy(dtype="float64"),
-                "$low": df["low"].to_numpy(dtype="float64"),
-                "$close": df["close"].to_numpy(dtype="float64"),
-                "$volume": df["volume"].to_numpy(dtype="float64"),
-                "$factor": factor,
-            }
-            if "amount" in df.columns:
-                data["$amount"] = df["amount"].to_numpy(dtype="float64")
-            for out_col in _ENRICH_OUTPUT_COLUMNS:
-                if out_col in df.columns:
-                    data[f"${out_col}"] = df[out_col].to_numpy(dtype="float32")
-
-            combined = pd.DataFrame(
-                data,
-                index=pd.MultiIndex.from_arrays(
-                    [pd.to_datetime(df["trade_date"]), instruments],
-                    names=["datetime", "instrument"],
-                ),
-            )
-            combined = combined.sort_index()
-
             import uuid
 
-            os.makedirs(cache_dir, exist_ok=True)
             tmp_path = f"{cache_path}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-            combined.to_parquet(tmp_path, index=True)
+            self._write_panel_chunks(
+                tmp_path, hub, [str(s) for s in symbols], start_d, date.today(), debug
+            )
+            stats = pq.read_metadata(tmp_path)
             os.replace(tmp_path, cache_path)
             tmp_path = None
             self._link_panel(cache_path, output_path)
             logger.info(
                 "[%s] Generated enriched panel from parquet: %s (%d rows, %d cols)",
-                self.market, cache_path, len(combined), combined.shape[1],
+                self.market, cache_path, stats.num_rows, stats.num_columns - 2,
             )
             return True
 
@@ -708,6 +654,133 @@ class RDLoopWrapper:
                     lock_fh.close()
                 except Exception:
                     pass
+
+    def _write_panel_chunks(self, target, hub, symbols, start, end, debug):
+        """分季度生成，跨季度按列名对齐，避免全市场十年数据同时驻留内存。"""
+        import tempfile
+        from datetime import timedelta
+
+        import pyarrow as pa
+
+        with tempfile.TemporaryDirectory(dir=Path(target).parent) as directory:
+            chunks = []
+            columns = {}
+            cursor = start
+            while cursor <= end:
+                next_month = (cursor.month - 1) // 3 * 3 + 4
+                boundary = (
+                    date(cursor.year + 1, 1, 1)
+                    if next_month == 13
+                    else date(cursor.year, next_month, 1)
+                )
+                last = min(end, boundary - timedelta(days=1))
+                frame = self._panel_chunk(hub, symbols, cursor, last, debug)
+                cursor = boundary
+                if frame is None:
+                    continue
+                path = Path(directory) / f"{last}.parquet"
+                frame.to_parquet(path, index=True)
+                columns.update(frame.dtypes.to_dict())
+                chunks.append(path)
+                del frame
+            if not chunks:
+                raise ValueError("QuantDB 未返回有效行情")
+            # 富化数据的覆盖起点可能晚于行情，缺失季度填空，不丢失后续字段。
+            writer = None
+            try:
+                for path in chunks:
+                    frame = (
+                        pd.read_parquet(path)
+                        .reindex(columns=list(columns))
+                        .astype(columns, copy=False)
+                    )
+                    frame.attrs["mining_start"] = start.isoformat()
+                    table = pa.Table.from_pandas(frame, preserve_index=True)
+                    if writer is None:
+                        # 全市场十年浮点特征基数高，禁用其字典编码，避免触及
+                        # public_factor_panel_input 的 2 GiB 文件大小限制。
+                        writer = pq.ParquetWriter(
+                            target,
+                            table.schema,
+                            compression="zstd",
+                            use_dictionary=["instrument", "datetime"],
+                        )
+                    writer.write_table(table)
+                    del frame, table
+            finally:
+                if writer is not None:
+                    writer.close()
+
+    def _panel_chunk(self, hub, symbols, start_d, end_d, debug):
+        import numpy as np
+
+        # 批量读取：一次查全部 symbol，避免逐股票 N 次分区扫描
+        # （早期实现对 ~5400 只股票各查 2 次，单次生成需 40 分钟以上）
+        df = hub.fetch_daily_kline_batch(symbols, start_d, end_d, adjust="qfq")
+        if df is None or df.empty:
+            return None
+        df_unadj = hub.fetch_daily_kline_batch(symbols, start_d, end_d, adjust="none")
+
+        # 前复权价可能为负（高分红股票多年除权后 qfq 价转负），会污染 Qlib 因子
+        # 计算，这里整体剔除这些行。
+        valid = df["close"].to_numpy(dtype="float64") > 0
+        dropped = int((~valid).sum())
+        if dropped:
+            logger.warning(
+                "[%s] Dropped %d rows with non-positive qfq close (negative 前复权价)",
+                self.market,
+                dropped,
+            )
+            df = df.loc[valid].reset_index(drop=True)
+        if df.empty:
+            logger.error("[%s] No positive-price K-line rows from QuantDB", self.market)
+            return None
+
+        # 按 (symbol, trade_date) 对齐不复权收盘价以计算 $factor
+        if df_unadj is not None and not df_unadj.empty:
+            unadj = df_unadj[["symbol", "trade_date", "close"]].rename(
+                columns={"close": "_close_unadj"}
+            )
+            df = df.merge(unadj, on=["symbol", "trade_date"], how="left")
+            factor = np.where(
+                df["_close_unadj"].to_numpy(dtype="float64", na_value=0.0) > 0,
+                df["close"].to_numpy(dtype="float64")
+                / df["_close_unadj"].to_numpy(dtype="float64", na_value=1.0),
+                1.0,
+            )
+        else:
+            factor = np.ones(len(df))
+
+        # 合并 QuantDB 富化列（技术指标/估值/资金流/筹码等），供因子直接引用
+        df = self._merge_enrich(
+            df, hub, start_d, end_d, None if not debug else symbols
+        )
+
+        codes = {s: StockCodeUtil.to_qlib(str(s)) for s in df["symbol"].unique()}
+        instruments = df["symbol"].map(codes)
+        data: dict[str, Any] = {
+            "$open": df["open"].to_numpy(dtype="float64"),
+            "$high": df["high"].to_numpy(dtype="float64"),
+            "$low": df["low"].to_numpy(dtype="float64"),
+            "$close": df["close"].to_numpy(dtype="float64"),
+            "$volume": df["volume"].to_numpy(dtype="float64"),
+            "$factor": factor,
+        }
+        if "amount" in df.columns:
+            data["$amount"] = df["amount"].to_numpy(dtype="float64")
+        for out_col in _ENRICH_OUTPUT_COLUMNS:
+            if out_col in df.columns:
+                data[f"${out_col}"] = df[out_col].to_numpy(dtype="float32")
+
+        combined = pd.DataFrame(
+            data,
+            index=pd.MultiIndex.from_arrays(
+                [pd.to_datetime(df["trade_date"]), instruments],
+                names=["datetime", "instrument"],
+            ),
+        )
+        combined = combined.sort_index()
+        return combined
 
     def _merge_enrich(
         self,
@@ -737,7 +810,7 @@ class RDLoopWrapper:
             keep = [c for c in ("symbol", "trade_date", *mapping.values()) if c in sub.columns]
             df = df.merge(sub[keep], on=["symbol", "trade_date"], how="left")
             logger.info(
-                "[%s] Enriched h5 with %d cols from %s", self.market, len(keep) - 2, dataset
+                "[%s] Enriched panel with %d cols from %s", self.market, len(keep) - 2, dataset
             )
         return df
 
@@ -757,11 +830,18 @@ class RDLoopWrapper:
         except OSError:
             return 0.0
 
-    def _panel_cache_fresh(self, quantdb_dir: str, cache_path: str) -> bool:
+    def _panel_cache_fresh(self, quantdb_dir: str, cache_path: str, start: date) -> bool:
         """判断共享面板缓存是否仍是最新（K 线/features_daily/l1 最新分区均不晚于缓存）。"""
         try:
             cache_mtime = os.path.getmtime(cache_path)
-        except OSError:
+            # 老版缓存始于 2020，不能用于较早的训练区间。只读页脚。
+            schema = pq.read_schema(cache_path)
+            attrs = (schema.pandas_metadata or {}).get("attributes") or json.loads(
+                (schema.metadata or {}).get(b"PANDAS_ATTRS", b"{}")
+            )
+            if date.fromisoformat(attrs.get("mining_start", "2020-01-01")) > start:
+                return False
+        except (OSError, ValueError, TypeError):
             return False
         sources = (
             "1_kline_data/daily_forward",
@@ -801,15 +881,6 @@ class RDLoopWrapper:
             self._link_panel(cache_path, output_path)
             return True
         return False
-
-    @staticmethod
-    def _to_qlib_symbol(symbol: str) -> str:
-        """suffix 格式 600036.SH -> Qlib 格式 sh600036。"""
-        s = symbol.strip()
-        if "." in s:
-            code, exchange = s.split(".", 1)
-            return f"{exchange.lower()}{code}"
-        return s.lower()
 
     def _generate_futures_panel(
         self, futures_dir: Path | str, output_path: str, *, debug: bool = False
