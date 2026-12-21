@@ -728,7 +728,8 @@ services:
       - TZ=Asia/Shanghai
       - CACHE_TYPE=redis
       - REDIS_URL=redis://redis:6379/3
-      - CACHE_EXPIRE=300
+      # 新闻快讯源要求分钟级新鲜度：缓存 5 分钟会让 huntly 抓到的都是旧 feed
+      - CACHE_EXPIRE=60
       - CACHE_CONTENT_EXPIRE=3600
       - REQUEST_RETRY=2
       - LISTEN_INADDR_ANY=1
