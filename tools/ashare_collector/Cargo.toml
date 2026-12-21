@@ -1,0 +1,17 @@
+[package]
+name = "ashare-collector"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "A-share standalone L2 raw data collector (rust, based on eltdx-l2 hishf/history)"
+
+[dependencies]
+eltdx-l2 = { path = "../../../eltdx/crates/eltdx-l2" }
+flate2 = { version = "=1.1.2", default-features = false, features = ["rust_backend"] }
+serde_json = "=1.0.145"
+tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

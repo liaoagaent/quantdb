@@ -89,17 +89,16 @@
 - [ ] 用历史重叠日回算官方 `l1_factors`/`features_daily`/`valuation`/`technical_indicators`/`market_sentiment` 校验（逐列对比）
 - 验收：历史重叠日 L1 列覆盖/行数一致；数值列截面 Spearman ≥ 目标阈值（待 P0 定，建议 0.99）；单位/复权/NaN 口径一致
 
-### P2 L2 原始采集与 staging
+### P2 L2 原始采集与 staging（进行中）
 
-- [ ] 新建独立原始 staging 目录（建议 `data/ashare_l2_raw/`，不污染 `quantdb`）；按 `dt=YYYYMMDD` 分区、每股文件/分片、zstd parquet
-- [ ] `tools/ashare_daily/` 采集适配器：
-  - `fetch_depth10`（elths 历史 3 秒十档，任意日可回补；eltdx `.img` 备用）
-  - `fetch_trades`（当日全市场逐笔，elths/eltdx 双源可选）
-  - `fetch_orders_cancels`（当日逐笔委托/撤单/队列）
-  - `fetch_auctions`（集合竞价）
-- [ ] 标准化 schema（symbol 后缀、时间戳、价、量=股、额、方向、order_id、source）
-- [ ] 断点续跑（SQLite checkpoint：symbol/date/kind）、失败重试、限速/并发控制、T+0 盘后任务
-- [ ] 校验：逐笔成交量/额 vs 日线；成交笔数/大单占比 vs `tdx_exday_daily`（仅人工校验参考，不作为依赖）；缺失股重试
+- [x] Rust 采集器 `tools/ashare_collector`（eltdx hishf 通道，`.tck` 逐笔 + `.img` 3 秒十档，并发/重试/续跑）
+- [x] 独立原始 staging 目录 `data/ashare_l2_raw/`（已建 `LOCAL_STAGING.md` 标记；不污染 `quantdb`，不进 26 数据集清单）
+- [x] Python 封装/读取器 `tools/ashare_daily/`（`collect_l2.py` 自动从官方 `daily_forward` 取股票池；`l2_io.py` 读 `.bin.gz`）
+- [x] 小样本验证：600519 tck 事件与 elths/eltdx 对账一致；000001 成交量/额与日线一致
+- [ ] elths 第二源/校验（`history_depth10`、`history_ticks/orders/cancels`）
+- [ ] 全市场采集耗时/单日数据量实测与并发/限速参数确定
+- [ ] `.img` 时间戳对齐（交易时段过滤、3 秒网格、异常跳变处理）
+- [ ] staging 保留/清理策略 + 每日调度入口
 - 验收：单日全市场采集完成（或明确覆盖率阈值）；重复运行幂等；缺失股票可重试；staging 可清理
 
 ### P3 L2 因子引擎
