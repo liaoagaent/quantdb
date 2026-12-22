@@ -1,12 +1,13 @@
 # A 股 L1 / L1+L2 因子口径清单（P0 基线）
 
 > 生成：2026-12-21，依据官方分区 `dt=20261218`，机器可读清单：`config/features/ashare_l1_l2_factor_spec_v1.json`。
+> 更新：2026-12-22 —— L2 211 列公式已全部在项目归档包 `scripts/l2_alpha300_factors.zip` 中定位并移植到 `tools/ashare_daily/ashare_daily/l2_ref/`（127 列 V5 字典 + 84 列归档模块），下文第 3 节保留为历史缺失清单，**不再属于未补齐列**。
 
 ## 1. 规模与来源
 
 - `l1_factors`：**119 列**（symbol/date/OHLCV + 因子 + `time`）。
 - `l1_l2_factors`：**329 列** = L1 共有字段（不含 `time`，118 列）+ **L2 因子 211 列**。
-- L2 211 列中：`quantdb_factor_v5` 字典有现成公式/释义 **127 列**；**缺失定义 84 列**（待从历史数据/文献/官方口径推导）。
+- L2 211 列：`quantdb_factor_v5` 字典覆盖 127 列；其余 84 列已从 `scripts/l2_alpha300_factors.zip` 的 12 个模块定位并实现（全部 211 列均有定义；20261221 实测输出 211/211 列、无常量列）。
 
 ## 2. 按计算模块划分（L2 211 列）
 - L2 其他/待归类: 14 列

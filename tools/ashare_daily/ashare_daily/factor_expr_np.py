@@ -715,6 +715,12 @@ class FactorEvaluatorNP:
             w = _win(args[1])
             arr = np.nan_to_num(cond.astype(np.float64), nan=0.0)
             return _cumsum_rolling(arr, w, "sum", min_periods=_mp(w))
+        if f == "sumif":
+            x = np.asarray(args[0], dtype=np.float64)
+            w = _win(args[1])
+            cond = np.asarray(args[2], dtype=bool)
+            arr = np.where(cond & np.isfinite(x), x, 0.0)
+            return _cumsum_rolling(arr, w, "sum", min_periods=_mp(w))
         if f == "vosc":
             vol = np.asarray(args[0], dtype=np.float64)
             short = _win(args[1])

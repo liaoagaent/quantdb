@@ -118,9 +118,9 @@ def _adx(h: pd.DataFrame, l: pd.DataFrame, c: pd.DataFrame, n: int = 14) -> pd.D
 
 def _cci(h: pd.DataFrame, l: pd.DataFrame, c: pd.DataFrame, n: int = 20) -> pd.DataFrame:
     tp = (h + l + c) / 3.0
-    ma = tp.rolling(n).mean()
-    # rolling mean absolute deviation: vectorized via rolling apply (window 20, manageable)
-    md = tp.rolling(n).apply(lambda x: np.mean(np.abs(x - x.mean())), raw=True)
+    ma = tp.rolling(n, min_periods=n).mean()
+    # QuantDB official CCI uses rolling mean of |TP - rolling_mean(TP)|, not window-centered MAD.
+    md = (tp - ma).abs().rolling(n, min_periods=n).mean()
     return (tp - ma) / (0.015 * md.replace(0, np.nan))
 
 
@@ -355,8 +355,9 @@ def compute_l1_factors(
     low9 = l.rolling(9, min_periods=9).min()
     high9 = h.rolling(9, min_periods=9).max()
     rsv = (c - low9) / (high9 - low9).replace(0, np.nan) * 100.0
-    kdj_k = rsv.ewm(alpha=1.0 / 3.0, adjust=False).mean()
-    kdj_d = kdj_k.ewm(alpha=1.0 / 3.0, adjust=False).mean()
+    # Official L1 KDJ uses EMA span=3 (alpha=0.5) in QuantDB.
+    kdj_k = rsv.ewm(span=3, adjust=False).mean()
+    kdj_d = kdj_k.ewm(span=3, adjust=False).mean()
     out["mom_kdj_k"] = kdj_k.loc[target_time]
     out["mom_kdj_d"] = kdj_d.loc[target_time]
     out["mom_kdj_j"] = (3.0 * kdj_k - 2.0 * kdj_d).loc[target_time]
@@ -387,15 +388,9 @@ def compute_l1_factors(
     bb_lo = bb_mid - 2.0 * std20
     out["tech_bb_width"] = ((bb_up - bb_lo) / bb_mid).loc[target_time]
     out["tech_bb_pos"] = ((c - bb_lo) / (bb_up - bb_lo).replace(0, np.nan)).loc[target_time]
-    # CCI target row only (rolling mean absolute deviation over last 20 bars)
-    if len(c) >= 20:
-        tp_last = tp.iloc[-20:].to_numpy(dtype=float)
-        tp_ma = np.nanmean(tp_last, axis=0)
-        tp_md = np.nanmean(np.abs(tp_last - tp_ma), axis=0)
-        cci_last = (tp_last[-1] - tp_ma) / (0.015 * tp_md)
-        out["tech_cci_20"] = pd.Series(cci_last, index=cols)
-    else:
-        out["tech_cci_20"] = pd.Series(np.nan, index=cols)
+    # CCI target row: rolling mean of |TP - rolling_mean(TP)| (official QuantDB convention)
+    cci_series = _cci(h, l, c, 20)
+    out["tech_cci_20"] = cci_series.loc[target_time]
     out["tech_adx_14"] = _adx(h, l, c, 14).loc[target_time]
     out["tech_close_to_high_20"] = (1.0 - c / h.rolling(20, min_periods=20).max()).loc[target_time]
     out["tech_max_drawdown_20"] = (1.0 - c / c.rolling(20, min_periods=20).max()).loc[target_time]
@@ -434,20 +429,33 @@ def compute_l1_factors(
     out.update(chip)
 
     # ---------- style ----------
-    # equal-weight market return across universe (daily mean of simple returns)
-    mkt_ret = ret.mean(axis=1)
-    cov20 = ret.rolling(20, min_periods=20).cov(mkt_ret)
-    var20 = mkt_ret.rolling(20, min_periods=20).var()
-    beta20 = cov20.div(var20, axis=0)
-    cov60 = ret.rolling(60, min_periods=60).cov(mkt_ret)
-    var60 = mkt_ret.rolling(60, min_periods=60).var()
-    beta60 = cov60.div(var60, axis=0)
-    resid20 = ret.sub(beta20.mul(mkt_ret, axis=0))
-    resid60 = ret.sub(beta60.mul(mkt_ret, axis=0))
+    # Official QuantDB style factors use CSI 500 (000905.SH) simple returns as market benchmark.
+    bench_close: dict[pd.Timestamp, float] = {}
+    for ts in c.index:
+        ds = pd.Timestamp(ts).strftime("%Y%m%d")
+        ip = root / "1_kline_data" / "index_daily" / f"dt={ds}" / "data.parquet"
+        if not ip.is_file():
+            continue
+        idf = pd.read_parquet(ip, columns=["symbol", "time", "close"])
+        row = idf[idf["symbol"].astype(str) == "000905.SH"]
+        if len(row):
+            bench_close[pd.Timestamp(row["time"].iloc[0])] = float(row["close"].iloc[0])
+    bench_series = pd.Series(bench_close).reindex(c.index).astype(float)
+    bench_ret = bench_series.pct_change()
+    if bench_ret.notna().sum() < 30:
+        bench_ret = ret.mean(axis=1)
+    cov20 = ret.rolling(20, min_periods=20).cov(bench_ret)
+    var20 = bench_ret.rolling(20, min_periods=20).var()
+    beta20 = cov20.div(var20.replace(0, np.nan), axis=0)
+    cov60 = ret.rolling(60, min_periods=60).cov(bench_ret)
+    var60 = bench_ret.rolling(60, min_periods=60).var()
+    beta60 = cov60.div(var60.replace(0, np.nan), axis=0)
+    resid20 = ret.sub(beta20.mul(bench_ret, axis=0))
+    resid60 = ret.sub(beta60.mul(bench_ret, axis=0))
     out["style_beta_20"] = beta20.loc[target_time]
     out["style_beta_60"] = beta60.loc[target_time]
-    out["style_idio_vol_20"] = (ret - beta20.mul(mkt_ret, axis=0)).rolling(20, min_periods=20).std().loc[target_time]
-    out["style_idio_vol_60"] = (ret - beta60.mul(mkt_ret, axis=0)).rolling(60, min_periods=60).std().loc[target_time]
+    out["style_idio_vol_20"] = resid20.rolling(20, min_periods=20).std().loc[target_time]
+    out["style_idio_vol_60"] = resid60.rolling(60, min_periods=60).std().loc[target_time]
     out["style_residual_ret_20"] = resid20.rolling(20, min_periods=20).sum().loc[target_time]
 
     # ---------- industry ----------
