@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .common import data_dir, list_partition_dates, load_daily_range, partition_path, universe_symbols
+from .common import atomic_write_parquet, data_dir, list_partition_dates, load_daily_range, partition_path, universe_symbols
 
 log = None  # lazy logging not required here
 
@@ -55,6 +55,47 @@ L1_COLUMNS = [
     "concept_volume_ratio",
     "time",
 ]
+
+
+def update_netflow_rank_from_l2(root: Path, target_date: str) -> bool:
+    """Patch L1/L1-L2 ``ind_netflow_rank_20`` after L2 flow_net_amount is built.
+
+    Returns True when the target partitions exist and were updated.
+    """
+    target_date = str(target_date).replace("-", "")[:8]
+    l1p = partition_path(root, "6_ml_datasets/l1_factors", target_date)
+    l2p = partition_path(root, "6_ml_datasets/l1_l2_factors", target_date)
+    instp = root / "2_base_sector" / "instrument_detail" / "instrument_list.parquet"
+    if not (l1p.is_file() and l2p.is_file() and instp.is_file()):
+        return False
+    try:
+        l1df = pd.read_parquet(l1p)
+        l2df = pd.read_parquet(l2p)
+        inst = pd.read_parquet(instp)
+        l1df["symbol"] = l1df["symbol"].astype(str)
+        l2df["symbol"] = l2df["symbol"].astype(str)
+        inst["symbol"] = inst["Symbol"].astype(str)
+        cols = l1df["symbol"].tolist()
+        flow = (
+            l2df.drop_duplicates("symbol").set_index("symbol")["flow_net_amount"]
+            .astype(float).reindex(cols)
+        )
+        ind_map = (
+            inst.drop_duplicates("symbol").set_index("symbol")["rs_hycode_sim"]
+            .reindex(cols).fillna("UNKNOWN")
+        )
+        ind_flow = flow.groupby(ind_map).sum()
+        ranks = ind_map.map(ind_flow.rank(pct=True)).to_numpy(dtype=float)
+        l1df["ind_netflow_rank_20"] = ranks
+        if "ind_netflow_rank_20" in l2df.columns:
+            l2df["ind_netflow_rank_20"] = (
+                l2df["symbol"].map(dict(zip(cols, ranks))).to_numpy(dtype=float)
+            )
+        atomic_write_parquet(l1df, l1p)
+        atomic_write_parquet(l2df, l2p)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _pivot(df: pd.DataFrame, value_cols: list[str], symbols: list[str], end_date: str) -> dict[str, pd.DataFrame]:
@@ -124,77 +165,152 @@ def _cci(h: pd.DataFrame, l: pd.DataFrame, c: pd.DataFrame, n: int = 20) -> pd.D
     return (tp - ma) / (0.015 * md.replace(0, np.nan))
 
 
+def _chip_distribution(
+    h: np.ndarray,
+    l: np.ndarray,
+    v: np.ndarray,
+    close: np.ndarray,
+    n_bins: int = 100,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Chip cost distribution on a 100-bin price grid (official QuantDB convention).
+
+    Each day's volume is decayed by 0.97**age and spread uniformly over the
+    price bins whose centers fall inside that day's [low, high] range. The grid
+    spans the rolling window's lowest low to highest high. Returns
+    (profit_ratio, cost_90_width, bin_step).
+    """
+    n_stock = h.shape[1]
+    lo_g = np.nanmin(l, axis=0)
+    hi_g = np.nanmax(h, axis=0)
+    valid_range = np.isfinite(lo_g) & np.isfinite(hi_g)
+    step = np.full(n_stock, np.nan, dtype=float)
+    step[valid_range] = (hi_g[valid_range] - lo_g[valid_range]) / n_bins
+    centers = np.full((n_stock, n_bins), np.nan, dtype=float)
+    for j in np.nonzero(valid_range)[0]:
+        edges = np.linspace(lo_g[j], hi_g[j], n_bins + 1)
+        centers[j] = (edges[:-1] + edges[1:]) / 2.0
+
+    t_len = h.shape[0]
+    weights = np.where(
+        np.isfinite(h) & np.isfinite(l),
+        (0.97 ** np.arange(t_len - 1, -1, -1))[:, None] * np.nan_to_num(v, nan=0.0),
+        0.0,
+    )
+    diff = np.zeros((n_stock, n_bins + 1), dtype=float)
+    for t in range(t_len):
+        ok = np.isfinite(h[t]) & np.isfinite(l[t]) & (weights[t] > 0) & valid_range
+        idx = np.nonzero(ok)[0]
+        if idx.size == 0:
+            continue
+        c_sub = centers[idx]
+        lo = l[t, idx][:, None]
+        hi = h[t, idx][:, None]
+        start = (c_sub < lo).sum(axis=1)
+        end = (c_sub <= hi).sum(axis=1) - 1
+        empty = end < start
+        if empty.any():
+            st = step[idx]
+            mid = (l[t, idx] + h[t, idx]) / 2.0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                mid_bin = np.floor((mid - lo_g[idx]) / np.where(st > 0, st, np.nan))
+            mid_bin = np.nan_to_num(mid_bin, nan=0.0)
+            mid_bin = np.clip(mid_bin, 0, n_bins - 1).astype(int)
+            start = np.where(empty, mid_bin, start)
+            end = np.where(empty, mid_bin, end)
+        start = np.clip(start, 0, n_bins - 1).astype(int)
+        end = np.clip(end, 0, n_bins - 1).astype(int)
+        cnt = (end - start + 1).astype(float)
+        val = weights[t, idx] / cnt
+        diff[idx, start] += val
+        diff[idx, end + 1] -= val
+
+    hist = np.cumsum(diff[:, :n_bins], axis=1)
+    total = hist.sum(axis=1)
+    cum = np.cumsum(hist, axis=1)
+    good = valid_range & (total > 0)
+    prob = np.full_like(cum, np.nan)
+    prob[good] = cum[good] / total[good, None]
+
+    profit = np.full(n_stock, np.nan, dtype=float)
+    jc = (centers < close[:, None]).sum(axis=1) - 1
+    ok_close = good & np.isfinite(close)
+    idx_ok = np.nonzero(ok_close)[0]
+    if idx_ok.size:
+        jc_v = jc[idx_ok]
+        vals = np.where(
+            jc_v < 0,
+            0.0,
+            np.where(jc_v >= n_bins - 1, 1.0, cum[idx_ok, np.clip(jc_v, 0, n_bins - 1)] / total[idx_ok]),
+        )
+        profit[idx_ok] = vals
+
+    width = np.full(n_stock, np.nan, dtype=float)
+    if good.any():
+        gi = np.nonzero(good)[0]
+        p_sub = prob[gi]
+        j05 = (p_sub >= 0.05).argmax(axis=1)
+        j95 = (p_sub >= 0.95).argmax(axis=1)
+        width[gi] = (j95 - j05) * step[gi]
+    return profit, width, step
+
+
 def _chip_factors(
     o: pd.DataFrame,
     h: pd.DataFrame,
     l: pd.DataFrame,
     c: pd.DataFrame,
     v: pd.DataFrame,
+    turn1: pd.DataFrame | None = None,
 ) -> dict[str, pd.Series]:
-    """Approximate chip distribution factors from last 20/60 bars (volume-weighted)."""
+    """Chip distribution factors (exact QuantDB formula on 100 price bins)."""
     symbols = list(c.columns)
-    target_c = c.iloc[-1]
-    arrays = {k: (o, h, l, c, v) for k in ()}
-    n_days = len(c)
-    res: dict[str, np.ndarray] = {
-        k: np.full(len(symbols), np.nan) for k in (
-            "chip_profit_ratio_20", "chip_profit_ratio_60", "chip_concentration_20",
-            "chip_floating_ratio", "chip_cost_90_width", "chip_profit_delta_5",
-        )
-    }
-    c_arr = c.to_numpy(dtype=float)
     h_arr = h.to_numpy(dtype=float)
     l_arr = l.to_numpy(dtype=float)
     v_arr = v.to_numpy(dtype=float)
+    c_arr = c.to_numpy(dtype=float)
+    n_days = len(c)
+    target_close = c_arr[-1]
 
-    def weighted_price_quantiles(idx_start: int, idx_end: int):
-        ps = (h_arr[idx_start:idx_end] + l_arr[idx_start:idx_end] + c_arr[idx_start:idx_end]) / 3.0
-        ws = v_arr[idx_start:idx_end]
-        return ps, ws
+    def window(n: int):
+        return h_arr[-n:], l_arr[-n:], v_arr[-n:]
 
-    for j, price in enumerate(target_c.to_numpy(dtype=float)):
-        if not np.isfinite(price) or price <= 0:
-            continue
-        # 20-day approximation
-        if n_days >= 20:
-            ps, ws = weighted_price_quantiles(n_days - 20, n_days)
-            w = np.nan_to_num(ws[:, j], nan=0.0)
-            p = ps[:, j]
-            valid = np.isfinite(p) & (w > 0)
-            if valid.any():
-                p, w = p[valid], w[valid]
-                order = np.argsort(p)
-                p, w = p[order], w[order]
-                cw = np.cumsum(w) / w.sum()
-                profit20 = float(w[p <= price].sum() / w.sum())
-                q05 = float(np.interp(0.05, cw, p))
-                q95 = float(np.interp(0.95, cw, p))
-                res["chip_profit_ratio_20"][j] = profit20
-                res["chip_cost_90_width"][j] = q95 - q05
-                res["chip_concentration_20"][j] = (q95 - q05) / price
-        if n_days >= 60:
-            ps, ws = weighted_price_quantiles(n_days - 60, n_days)
-            w = np.nan_to_num(ws[:, j], nan=0.0)
-            p = ps[:, j]
-            valid = np.isfinite(p) & (w > 0)
-            if valid.any():
-                p, w = p[valid], w[valid]
-                res["chip_profit_ratio_60"][j] = float(w[p <= price].sum() / w.sum())
-        # floating ratio: 5-day volume / 20-day volume
-        if n_days >= 20:
-            v5 = np.nansum(v_arr[n_days - 5:n_days, j])
-            v20 = np.nansum(v_arr[n_days - 20:n_days, j])
-            if v20 > 0:
-                res["chip_floating_ratio"][j] = float(v5 / v20)
-        # profit delta over 5 days
-        if n_days >= 25:
-            ps_old, ws_old = weighted_price_quantiles(n_days - 25, n_days - 5)
-            w_old = np.nan_to_num(ws_old[:, j], nan=0.0)
-            p_old = ps_old[:, j]
-            valid = np.isfinite(p_old) & (w_old > 0)
-            if valid.any() and np.isfinite(res["chip_profit_ratio_20"][j]):
-                old_ratio = float(w_old[valid & (p_old <= price)].sum() / w_old[valid].sum())
-                res["chip_profit_delta_5"][j] = res["chip_profit_ratio_20"][j] - old_ratio
+    if n_days >= 20:
+        pr20, width20, _ = _chip_distribution(*window(20), target_close)
+    else:
+        pr20 = np.full(len(symbols), np.nan)
+        width20 = np.full(len(symbols), np.nan)
+    pr60 = np.full(len(symbols), np.nan)
+    if n_days >= 60:
+        pr60, _, _ = _chip_distribution(*window(60), target_close)
+
+    # chip_profit_delta_5 = profit_ratio_20(t) - profit_ratio_20(t-5)
+    delta5 = np.full(len(symbols), np.nan)
+    if n_days >= 25:
+        pr20_prev, _, _ = _chip_distribution(
+            h_arr[-25:-5], l_arr[-25:-5], v_arr[-25:-5], c_arr[-6]
+        )
+        delta5 = pr20 - pr20_prev
+
+    # chip_floating_ratio = weighted 5d turnover / weighted 20d turnover (0.97^age)
+    floating = np.full(len(symbols), np.nan)
+    if turn1 is not None and n_days >= 20:
+        tr = np.nan_to_num(turn1.to_numpy(dtype=float)[-20:], nan=0.0)
+        w20 = (0.97 ** np.arange(19, -1, -1))[:, None]
+        w5 = (0.97 ** np.arange(4, -1, -1))[:, None]
+        den = (tr * w20).sum(axis=0)
+        num = (tr[-5:] * w5).sum(axis=0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            floating = np.where(den > 0, num / den, np.nan)
+
+    conc = width20 / np.where(np.isfinite(target_close) & (target_close != 0), target_close, np.nan)
+    res = {
+        "chip_profit_ratio_20": pr20,
+        "chip_profit_ratio_60": pr60,
+        "chip_concentration_20": conc,
+        "chip_floating_ratio": floating,
+        "chip_cost_90_width": width20,
+        "chip_profit_delta_5": delta5,
+    }
     return {k: pd.Series(v, index=symbols) for k, v in res.items()}
 
 
@@ -208,6 +324,7 @@ def compute_l1_factors(
     instrument_detail: pd.DataFrame | None = None,
     sector_concept: pd.DataFrame | None = None,
     prev_l1: pd.DataFrame | None = None,
+    l2_flow_net: pd.Series | None = None,
 ) -> pd.DataFrame:
     target_date = str(target_date).replace("-", "")[:8]
     target_time = pd.Timestamp(target_date)
@@ -411,21 +528,39 @@ def compute_l1_factors(
     z_ep = (ep - ep.mean()) / ep.std(ddof=1)
     z_bp = (bp - bp.mean()) / bp.std(ddof=1)
     out["fun_value_zscore"] = (z_ep + z_bp) / 2.0
-    # growth / peg: carry from previous official l1 if available (fundamental update is low-frequency)
-    if prev_l1 is None:
-        dates = [d for d in list_partition_dates(root, "6_ml_datasets/l1_factors") if d < target_date]
-        if dates:
-            prev_l1 = pd.read_parquet(partition_path(root, "6_ml_datasets/l1_factors", dates[-1]), columns=["symbol", "fun_np_growth", "fun_peg"])
-    if prev_l1 is not None:
-        pv = prev_l1.drop_duplicates("symbol").set_index("symbol").reindex(cols)
-        out["fun_np_growth"] = pv.get("fun_np_growth", pd.Series(np.nan, index=cols)).astype(float)
-        out["fun_peg"] = out["fun_pe"] / out["fun_np_growth"].replace(0, np.nan)
-    else:
-        out["fun_np_growth"] = pd.Series(np.nan, index=cols)
-        out["fun_peg"] = pd.Series(np.nan, index=cols)
+    # growth / peg from latest TTM net profit vs one year ago (official QuantDB formula)
+    growth_raw = pd.Series(np.nan, index=cols, dtype=float)
+    one_year_ago = (target_time - pd.Timedelta(days=365)).strftime("%Y%m%d")
+    val_dates = [d for d in list_partition_dates(root, "5_technical_derived/valuation") if d <= one_year_ago]
+    if val_dates:
+        pvdf = pd.read_parquet(
+            partition_path(root, "5_technical_derived/valuation", val_dates[-1]),
+            columns=["symbol", "net_profit_ttm"],
+        )
+        pvdf["symbol"] = pvdf["symbol"].astype(str)
+        np_prev = (
+            pvdf.drop_duplicates("symbol").set_index("symbol")["net_profit_ttm"]
+            .astype(float).reindex(cols)
+        )
+        np_cur = vdf["net_profit_ttm"].astype(float)
+        growth_raw = (np_cur - np_prev) / np_prev.replace(0, np.nan) * 100.0
+        growth_raw = growth_raw.where(np_prev.notna() & np_cur.notna())
+    if not growth_raw.notna().any():
+        if prev_l1 is None:
+            dates = [d for d in list_partition_dates(root, "6_ml_datasets/l1_factors") if d < target_date]
+            if dates:
+                prev_l1 = pd.read_parquet(
+                    partition_path(root, "6_ml_datasets/l1_factors", dates[-1]),
+                    columns=["symbol", "fun_np_growth"],
+                )
+        if prev_l1 is not None:
+            pv = prev_l1.drop_duplicates("symbol").set_index("symbol").reindex(cols)
+            growth_raw = pv.get("fun_np_growth", pd.Series(np.nan, index=cols)).astype(float)
+    out["fun_np_growth"] = growth_raw
+    out["fun_peg"] = out["fun_pe"] / growth_raw.replace(0, np.nan)
 
     # ---------- chip ----------
-    chip = _chip_factors(o, h, l, c, v)
+    chip = _chip_factors(o, h, l, c, v, t1)
     out.update(chip)
 
     # ---------- style ----------
@@ -451,12 +586,31 @@ def compute_l1_factors(
     var60 = bench_ret.rolling(60, min_periods=60).var()
     beta60 = cov60.div(var60.replace(0, np.nan), axis=0)
     resid20 = ret.sub(beta20.mul(bench_ret, axis=0))
-    resid60 = ret.sub(beta60.mul(bench_ret, axis=0))
     out["style_beta_20"] = beta20.loc[target_time]
     out["style_beta_60"] = beta60.loc[target_time]
     out["style_idio_vol_20"] = resid20.rolling(20, min_periods=20).std().loc[target_time]
-    out["style_idio_vol_60"] = resid60.rolling(60, min_periods=60).std().loc[target_time]
+    out["style_idio_vol_60"] = resid20.rolling(60, min_periods=60).std().loc[target_time]
     out["style_residual_ret_20"] = resid20.rolling(20, min_periods=20).sum().loc[target_time]
+
+    # L2 net inflow (万元) is required by official ind_netflow_rank_20 / concept_flow_rank.
+    flow_arr = None
+    if l2_flow_net is not None:
+        flow_arr = l2_flow_net.reindex(cols).to_numpy(dtype=float)
+    else:
+        l2p = root / "6_ml_datasets" / "l1_l2_factors" / f"dt={target_date}" / "data.parquet"
+        if l2p.is_file():
+            try:
+                l2df = pd.read_parquet(l2p, columns=["symbol", "flow_net_amount"])
+                l2df["symbol"] = l2df["symbol"].astype(str)
+                flow_arr = (
+                    l2df.drop_duplicates("symbol").set_index("symbol")["flow_net_amount"]
+                    .astype(float).reindex(cols).to_numpy(dtype=float)
+                )
+            except Exception:  # noqa: BLE001
+                flow_arr = None
+    if flow_arr is None or not np.isfinite(flow_arr).any():
+        # Fallback before L2 is available: signed amount proxy (not official exact formula).
+        flow_arr = (amt * sgn).loc[target_time].reindex(cols).to_numpy(dtype=float)
 
     # ---------- industry ----------
     if instrument_detail is None:
@@ -501,9 +655,8 @@ def compute_l1_factors(
     ind_share_rank = (ind_amt / ind_amt.sum()).rank(pct=True)
     out["ind_volume_ratio_20"] = pd.Series(ind_map.map(ind_share_rank), index=cols).to_numpy()
     out["ind_crowding_20"] = out["ind_volume_ratio_20"]
-    # netflow proxy: 20d signed amount sum
-    signed_amt = (amt * sgn)
-    ind_nf = signed_amt.rolling(20, min_periods=20).sum().loc[target_time].groupby(ind_map).sum()
+    # industry net inflow rank from same-day L2 flow_net_amount (or proxy fallback)
+    ind_nf = pd.Series(flow_arr, index=cols).groupby(ind_map).sum()
     out["ind_netflow_rank_20"] = pd.Series(ind_map.map(ind_nf.rank(pct=True)), index=cols).to_numpy()
     # relative PE rank (industry median PE vs market median)
     pe_s = vdf["pe_ttm"].astype(float)
@@ -525,67 +678,161 @@ def compute_l1_factors(
     r20m = pd.Series(ind_r20.rank().reindex(ind_map.values).to_numpy(), index=cols)
     out["ind_rotation_speed_20"] = ((r5m - r20m).abs() / max(n_ind, 1))
 
-    # ---------- concept (approximate; exact definitions for several columns undocumented upstream) ----------
+    # ---------- concept (official QuantDB definitions calibrated against dt=20261218) ----------
     if sector_concept is None:
         p = root / "2_base_sector" / "sector_concept" / "sector_members.parquet"
         sector_concept = pd.read_parquet(p) if p.is_file() else pd.DataFrame(columns=["SectorCode", "SectorName", "SectorType", "Symbol"])
     concepts = sector_concept[sector_concept.get("SectorType") == "概念板块"] if "SectorType" in sector_concept.columns else sector_concept
     concepts = concepts[concepts["Symbol"].isin(cols)]
-    concept_groups = concepts.groupby("SectorName")["Symbol"].apply(list)
-    sym_concepts = concepts.groupby("Symbol")["SectorName"].apply(list)
-    out["concept_diversity"] = pd.Series([len(set(sym_concepts.get(s, []))) for s in cols], index=cols, dtype=float)
-    stock_r5 = stock_ret5.loc[target_time]
-    stock_r20 = stock_ret20.loc[target_time]
-    amt_target = amt.loc[target_time]
-    total_amt_all = float(amt_target.sum())
-    total_symbols = max(len(cols), 1)
-    # group-level statistics for concept proxies (definition of several columns not published)
-    g_ret5, g_ret20, g_amt, g_size = {}, {}, {}, {}
-    for g, members in concept_groups.items():
-        m = [x for x in members if x in stock_r5.index]
-        g_ret5[g] = float(stock_r5.reindex(m).mean()) if m else np.nan
-        g_ret20[g] = float(stock_r20.reindex(m).mean()) if m else np.nan
-        g_amt[g] = float(amt_target.reindex(m).sum()) if m else 0.0
-        g_size[g] = len(set(m))
-    g_rank_ret5 = pd.Series(g_ret5, dtype=float).rank(pct=True)
-    # per-stock metrics
-    conc_lists = {s: sorted({g for g in (sym_concepts.get(s, []) or []) if g in concept_groups}) for s in cols}
-    hot, mom3, exp1, rot, crowd, flow_rank, leader, cross, volr = ([] for _ in range(9))
-    for s in cols:
-        cl = conc_lists[s]
-        if not cl:
-            hot.append(0.0); mom3.append(0.0); exp1.append(0.0); rot.append(0.0)
-            crowd.append(0.0); flow_rank.append(0.0); leader.append(0.0); cross.append(0.0); volr.append(0.0)
+    pos = {s: i for i, s in enumerate(cols)}
+    n_stock = len(cols)
+    # Unique TDX concept membership per concept.
+    concept_to_members: dict[str, list[int]] = {}
+    for g, sub in concepts.groupby("SectorName"):
+        idx = sorted({pos[s] for s in sub["Symbol"].astype(str) if s in pos})
+        if idx:
+            concept_to_members[str(g)] = idx
+    g_names = sorted(concept_to_members)
+    n_g = len(g_names)
+    stock_cids: list[list[int]] = [[] for _ in range(n_stock)]
+    R_amt = np.full((n_stock, n_g), np.nan, dtype=np.float64)
+    g_ret5 = np.full(n_g, np.nan)
+    g_ret20 = np.full(n_g, np.nan)
+    g_amt = np.zeros(n_g)
+    g_flow = np.zeros(n_g)
+    ret5_arr = stock_ret5.loc[target_time].reindex(cols).to_numpy(dtype=float)
+    ret20_arr = stock_ret20.loc[target_time].reindex(cols).to_numpy(dtype=float)
+    amt_arr = amt.loc[target_time].reindex(cols).to_numpy(dtype=float)
+    for gi, g in enumerate(g_names):
+        idx = np.asarray(concept_to_members[g], dtype=np.int64)
+        for si in idx:
+            stock_cids[int(si)].append(gi)
+        r5 = ret5_arr[idx]
+        r20 = ret20_arr[idx]
+        a = amt_arr[idx]
+        f = flow_arr[idx]
+        g_ret5[gi] = float(np.nanmean(r5)) if np.isfinite(r5).any() else np.nan
+        g_ret20[gi] = float(np.nanmean(r20)) if np.isfinite(r20).any() else np.nan
+        g_amt[gi] = float(np.nansum(a))
+        g_flow[gi] = float(np.nansum(f))
+        r_amt = pd.Series(a).rank(pct=True, method="average").to_numpy(dtype=float)
+        R_amt[idx, gi] = r_amt
+    total_amt_concept = float(np.nansum(amt_arr))
+    total_amt_all = total_amt_concept if total_amt_concept > 0 else 1.0
+    rank_amt_g = pd.Series(g_amt).rank(pct=True, method="average").to_numpy(dtype=float)
+    rank_flow_g = pd.Series(g_flow).rank(pct=True, method="average").to_numpy(dtype=float)
+    rank_ret5_g = pd.Series(g_ret5).rank(method="average").to_numpy(dtype=float)
+    rank_ret20_g = pd.Series(g_ret20).rank(method="average").to_numpy(dtype=float)
+    hot = np.zeros(n_stock, dtype=float)
+    mom3 = np.zeros(n_stock, dtype=float)
+    exp1 = np.zeros(n_stock, dtype=float)
+    rot = np.zeros(n_stock, dtype=float)
+    crowd = np.zeros(n_stock, dtype=float)
+    flow_rank = np.zeros(n_stock, dtype=float)
+    leader = np.zeros(n_stock, dtype=float)
+    cross = np.ones(n_stock, dtype=float)
+    volr = np.zeros(n_stock, dtype=float)
+    for si, cids in enumerate(stock_cids):
+        if not cids:
             continue
-        rs = [g_ret5[g] for g in cl if np.isfinite(g_ret5[g])]
-        hot.append(float(sum(1 for r in rs if r > 0)))
-        mom3.append(float(np.mean(sorted(rs, reverse=True)[:3])) if rs else 0.0)
-        exp1.append(float(max(g_size[g] for g in cl) / total_symbols))
-        rv = [g_rank_ret5.get(g, np.nan) for g in cl]
-        rot.append(float(np.nanmean(np.abs(np.array(rv) - 0.5)) * 100.0 * len(cl)) if rv else 0.0)
-        crowd.append(float(max(g_amt[g] for g in cl) / max(total_amt_all, 1e-9)))
-        flow_rank.append(float(max(g_rank_ret5.get(g, 0.0) for g in cl)))
-        # leader: percentile rank of stock amount within its concept(s), max
-        lead_vals = []
-        for g in cl:
-            members = [x for x in concept_groups.get(g, []) if x in amt_target.index]
-            if members:
-                s_amt = float(amt_target.get(s, 0.0) or 0.0)
-                rank = sum(1 for x in members if (amt_target.get(x, 0.0) or 0.0) <= s_amt) / len(members)
-                lead_vals.append(rank)
-        leader.append(float(max(lead_vals)) if lead_vals else 0.0)
-        cross.append(1.0)
-        s_amt = float(amt_target.get(s, 0.0) or 0.0)
-        volr.append(float(max(s_amt / max(g_amt[g], 1e-9) for g in cl)))
+        cids_arr = np.asarray(cids, dtype=np.int64)
+        r20 = g_ret20[cids_arr]
+        fin = np.isfinite(r20)
+        hot[si] = float(np.sum(r20[fin] > 0.03))
+        if fin.any():
+            vals = np.sort(r20[fin])[::-1][:3]
+            mom3[si] = float(np.mean(vals))
+            top_cid = int(cids_arr[int(np.nanargmax(r20))])
+            exp1[si] = float(R_amt[si, top_cid]) if np.isfinite(R_amt[si, top_cid]) else 0.0
+        rr5 = rank_ret5_g[cids_arr]
+        rr20 = rank_ret20_g[cids_arr]
+        rdiff = np.abs(rr5 - rr20)
+        rot[si] = float(np.nanmean(rdiff)) if np.isfinite(rdiff).any() else 0.0
+        crowd[si] = float(np.nanmax(rank_amt_g[cids_arr])) if np.isfinite(rank_amt_g[cids_arr]).any() else 0.0
+        flow_rank[si] = float(np.nanmean(rank_flow_g[cids_arr])) if np.isfinite(rank_flow_g[cids_arr]).any() else 0.0
+        ramt_vals = R_amt[si, cids_arr]
+        leader[si] = float(np.nanmean(ramt_vals)) if np.isfinite(ramt_vals).any() else 0.0
+        volr[si] = float(np.nanmean(g_amt[cids_arr])) / total_amt_all
     out["concept_hot_score"] = pd.Series(hot, index=cols)
     out["concept_momentum_top3"] = pd.Series(mom3, index=cols)
     out["concept_exposure_top1"] = pd.Series(exp1, index=cols)
     out["concept_rotation_score"] = pd.Series(rot, index=cols)
     out["concept_crowding_max"] = pd.Series(crowd, index=cols)
+    out["concept_diversity"] = pd.Series([len(c) for c in stock_cids], index=cols, dtype=float)
     out["concept_flow_rank"] = pd.Series(flow_rank, index=cols)
     out["concept_leader_score"] = pd.Series(leader, index=cols)
     out["concept_cross_sector"] = pd.Series(cross, index=cols)
     out["concept_volume_ratio"] = pd.Series(volr, index=cols)
+
+    # ---------- official time-series recalculation on each stock's last 250 valid rows ----------
+    n_compact = 250
+    o_np = o.to_numpy(dtype=float)
+    h_np = h.to_numpy(dtype=float)
+    l_np = l.to_numpy(dtype=float)
+    c_np = c.to_numpy(dtype=float)
+    v_np = v.to_numpy(dtype=float)
+    amt_np = amt.to_numpy(dtype=float)
+    valid_hist = (
+        np.isfinite(o_np) & np.isfinite(h_np) & np.isfinite(l_np)
+        & np.isfinite(c_np) & np.isfinite(v_np)
+    )
+    comp = [np.full((n_compact, len(cols)), np.nan, dtype=float) for _ in range(6)]
+    for j in range(len(cols)):
+        pos = np.flatnonzero(valid_hist[:, j])
+        if pos.size == 0:
+            continue
+        pos = pos[-n_compact:]
+        start = n_compact - pos.size
+        comp[0][start:, j] = o_np[pos, j]
+        comp[1][start:, j] = h_np[pos, j]
+        comp[2][start:, j] = l_np[pos, j]
+        comp[3][start:, j] = c_np[pos, j]
+        comp[4][start:, j] = v_np[pos, j]
+        comp[5][start:, j] = amt_np[pos, j]
+    o2d, h2d, l2d, c2d, v2d, amt2d = [pd.DataFrame(a, columns=cols) for a in comp]
+    out["mom_rsi_6"] = _rsi_price(c2d, 6).iloc[-1]
+    out["mom_rsi_14"] = _rsi_price(c2d, 14).iloc[-1]
+    ema12_c = _ema_df(c2d, 12)
+    ema26_c = _ema_df(c2d, 26)
+    dif_c = ema12_c - ema26_c
+    dea_c = dif_c.ewm(span=9, adjust=False).mean()
+    out["mom_macd_dif"] = dif_c.iloc[-1]
+    out["mom_macd_dea"] = dea_c.iloc[-1]
+    out["mom_macd_hist"] = (2.0 * (dif_c - dea_c)).iloc[-1]
+    low9_c = l2d.rolling(9, min_periods=1).min()
+    high9_c = h2d.rolling(9, min_periods=1).max()
+    den_c = high9_c - low9_c
+    rsv_c = (c2d - low9_c) / den_c.replace(0, np.nan) * 100.0
+    rsv_c = rsv_c.where(den_c > 0, 50.0).where(den_c.notna())
+    kdj_k_c = rsv_c.ewm(span=3, adjust=False).mean()
+    kdj_d_c = kdj_k_c.ewm(span=3, adjust=False).mean()
+    out["mom_kdj_k"] = kdj_k_c.iloc[-1]
+    out["mom_kdj_d"] = kdj_d_c.iloc[-1]
+    out["mom_kdj_j"] = (3.0 * kdj_k_c - 2.0 * kdj_d_c).iloc[-1]
+    out["tech_adx_14"] = _adx(h2d, l2d, c2d, 14).iloc[-1]
+    tp_c = (h2d + l2d + c2d) / 3.0
+    mf_c = tp_c * v2d
+    pos_flow_c = mf_c.where(tp_c.diff() > 0, 0.0)
+    neg_flow_c = mf_c.where(tp_c.diff() < 0, 0.0)
+    pos14_c = pos_flow_c.rolling(14, min_periods=14).sum()
+    neg14_c = neg_flow_c.rolling(14, min_periods=14).sum()
+    out["mfi_14"] = (100.0 - 100.0 / (1.0 + pos14_c / neg14_c.replace(0, np.nan))).iloc[-1]
+    ret_c = c2d.pct_change()
+    r_last = ret_c.iloc[-20:].to_numpy(dtype=float)
+    v_last = v2d.iloc[-20:].to_numpy(dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mr_c = np.nanmean(r_last, axis=0)
+        mv_c = np.nanmean(v_last, axis=0)
+        cov_c = np.nansum((r_last - mr_c) * (v_last - mv_c), axis=0)
+        sr_c = np.sqrt(np.nansum((r_last - mr_c) ** 2, axis=0))
+        sv_c = np.sqrt(np.nansum((v_last - mv_c) ** 2, axis=0))
+        corr_c = cov_c / (sr_c * sv_c)
+    out["amt_vol_ratio_20"] = pd.Series(corr_c, index=cols)
+    amt_high_c = (
+        (amt2d > amt2d.rolling(20, min_periods=20).mean()).astype(float)
+        .rolling(10, min_periods=10).sum().shift(1)
+    )
+    out["amt_high_days_10"] = amt_high_c.iloc[-1]
     out["time"] = pd.Series(target_time, index=cols)
 
     result = pd.DataFrame({

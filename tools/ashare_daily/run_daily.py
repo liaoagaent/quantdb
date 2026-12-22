@@ -124,6 +124,7 @@ def run(
             date_str, root=root, raw_root=raw_root, workers=workers, limit=l2_limit,
         )
         report["steps"]["l2_factors"] = l1_report
+        report["steps"]["l1_netflow_patch"] = l1.update_netflow_rank_from_l2(root, date_str)
 
     if not skip_margin:
         try:
