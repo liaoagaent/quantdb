@@ -418,12 +418,47 @@ def _merge_overrides() -> dict[str, str]:
     return ov
 
 
-# Columns absent from V5_FIELDS but recoverable from standard Alpha101/WQ formulas.
-# Verified against official dt=20261218 snapshot (>=98.9% exact on target universe).
+# Columns absent from V5_FIELDS or whose official implementation differs from the
+# V5 dictionary text, recovered from the public QuantDB field dictionary
+# (https://quantdb.cn/docs/fields.html) and verified against dt=20261218.
 ETF_EXTRA_FORMULAS: dict[str, str] = {
     "a101_061": "(R(vwap - MIN(vwap, 16)) < R(CORR(vwap, adv180, 18)))",
+    "a101_077": "rank(decay_linear(correlation(high, adv60, 3.54576), 5.79691))",
+    "a101_082": (
+        "rank(decay_linear(delta(open, 1.01668), 10.7383))"
+        "*rank(decay_linear(correlation(open, adv10, 3.42396), 7.36179))"
+    ),
+    "a101_094": (
+        "rank(decay_linear(correlation(vwap, adv60, 4.90982), 5.129))"
+        "*ts_rank(decay_linear(ts_rank(correlation("
+        "ts_rank(vwap, 5.71423), ts_rank(close, 5.71423), 10.4069), 19.4169), 19.4169), 2.54415)"
+    ),
     "feat_wq_a027": "IF(R(MEAN(CORR(R(vwap), R(v), 6), 2)) > 0.5, -1.0, 1.0)",
+    "gtja_006": "(RANK(SIGN(DELTA((((OPEN*0.85)+(HIGH*0.15))),4)))*-1)",
     "gtja_010": "R(MAX(POWER(IF(ret < 0, STD(ret, 20), c), 2), 5))",
+    "gtja_044": (
+        "TSRANK(DECAYLINEAR(CORR(((LOW)),MEAN(VOLUME,10),7),6),4)"
+        "+TSRANK(DECAYLINEAR(DELTA((VWAP),3),10),15)"
+    ),
+    "gtja_083": "(-1*RANK(COVIANCE(RANK(HIGH),RANK(VOLUME),5)))",
+    "gtja_087": (
+        "((RANK(DECAYLINEAR(DELTA(VWAP,4),7))"
+        "+TSRANK(DECAYLINEAR(((((LOW*0.9)+(LOW*0.1))-VWAP)"
+        "/(OPEN-((HIGH+LOW)/2))),11),7))*-1)"
+    ),
+    "Alpha191_158": "(h - l) / c",
+    "feat_day_vol_vbr": "v / (MAX(v, 20) + 1e-12)",
+    "feat_labs_bs": "Z(MEAN(IF(ret > 0, v, 0), 20) / (MEAN(v, 20) + 1e-12))",
+    "feat_realised_skewness_20": "MEAN(POWER(ret - MEAN(ret, 20), 3), 20)",
+    "feat_ret_skew_b3": "MEAN(POWER(MEAN(ret, 3) - MEAN(ret, 20), 3), 20)",
+    "feat_qtfm_at": "(h - l) / (h + l + 1e-12) * SIGN(DELTA(c, 5))",
+    "f13_0291": "MEAN((c - o) / (o + 1e-12), 20)",
+    "f13_0550": "SUM(v * (c - o) / (c + 1e-12), 20) / (SUM(v, 20) + 1e-12)",
+    "JQ110_CCI_020": "CCI($close, $high, $low, 20)",
+    "JQ110_VOSC": "VOSC($volume, 5, 20)",
+    "TDXGS_ATR20_RATIO": (
+        "0.5 * MEAN(MAX2(MAX2(h - l, ABS(h - dc)), ABS(l - dc)), 20) / (c + 1e-12)"
+    ),
 }
 
 

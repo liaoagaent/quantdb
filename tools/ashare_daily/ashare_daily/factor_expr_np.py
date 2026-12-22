@@ -544,6 +544,11 @@ class FactorEvaluatorNP:
             "decaylinear": "decay",
             "signed_power": "signedpower",
             "signedpower": "signedpower",
+            "coviance": "cov",
+            "covariance": "cov",
+            "ts_min": "tsmin",
+            "ts_max": "tsmax",
+            "ts_sum": "tssum",
             "winsor_z": "winsor_z",
         }
         f = aliases.get(fname, fname)
@@ -591,51 +596,51 @@ class FactorEvaluatorNP:
                 cond = np.nan_to_num(cond.astype(np.float64), nan=0.0).astype(bool)
             return np.where(cond, args[1], args[2]).astype(np.float64)
         if f in {"ref", "delay"}:
-            return obs_shift(np.asarray(args[0], dtype=np.float64), int(args[1]))
+            return obs_shift(np.asarray(args[0], dtype=np.float64), _win(args[1]))
         if f == "delta":
             x = np.asarray(args[0], dtype=np.float64)
-            n = int(args[1])
+            n = _win(args[1])
             return (x - obs_shift(x, n)).astype(np.float64)
         if f == "sum":
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
-            return _cumsum_rolling(x, w, "sum", min_periods=max(1, w // 2))
+            w = _win(args[1])
+            return _cumsum_rolling(x, w, "sum", min_periods=_mp(w))
         if f == "mean":
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
-            return _cumsum_rolling(x, w, "mean", min_periods=max(1, w // 2))
+            w = _win(args[1])
+            return _cumsum_rolling(x, w, "mean", min_periods=_mp(w))
         if f in {"std", "stddev"}:
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
-            return _cumsum_rolling(x, w, "std", min_periods=max(2, w // 2), ddof=1)
+            w = _win(args[1])
+            return _cumsum_rolling(x, w, "std", min_periods=_mp2(w), ddof=1)
         if f in {"corr", "correlation"}:
             x = np.asarray(args[0], dtype=np.float64)
             y = np.asarray(args[1], dtype=np.float64)
-            w = int(args[2])
-            return _cumsum_rolling(x, w, "corr", y=y, min_periods=max(2, w // 2), ddof=1)
+            w = _win(args[2])
+            return _cumsum_rolling(x, w, "corr", y=y, min_periods=_mp2(w), ddof=1)
         if f == "cov":
             x = np.asarray(args[0], dtype=np.float64)
             y = np.asarray(args[1], dtype=np.float64)
-            w = int(args[2])
-            return _cumsum_rolling(x, w, "cov", y=y, min_periods=max(2, w // 2), ddof=1)
+            w = _win(args[2])
+            return _cumsum_rolling(x, w, "cov", y=y, min_periods=_mp2(w), ddof=1)
         if f == "max":
             x = np.asarray(args[0], dtype=np.float64)
             if isinstance(args[1], np.ndarray):
                 return np.maximum(x, np.asarray(args[1], dtype=np.float64))
-            w = int(args[1])
-            return _pd_rolling(x, w, "max", min_periods=max(1, w // 2))
+            w = _win(args[1])
+            return _pd_rolling(x, w, "max", min_periods=_mp(w))
         if f == "min":
             x = np.asarray(args[0], dtype=np.float64)
             if isinstance(args[1], np.ndarray):
                 return np.minimum(x, np.asarray(args[1], dtype=np.float64))
-            w = int(args[1])
-            return _pd_rolling(x, w, "min", min_periods=max(1, w // 2))
+            w = _win(args[1])
+            return _pd_rolling(x, w, "min", min_periods=_mp(w))
         if f in {"decay", "decaylinear"}:
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             wt = np.arange(1, w + 1, dtype=np.float64)
             wt /= wt.sum()
-            mp = max(1, w // 2)
+            mp = _mp(w)
             def decay_fn(v, valid):
                 vv = np.where(valid, v, 0.0)
                 cnt = valid.sum(axis=2)
@@ -643,33 +648,33 @@ class FactorEvaluatorNP:
             return _sliding_op(x, w, decay_fn, full=False, min_periods=mp)
         if f in {"tsrank", "pricerank"}:
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
-            return _pd_rolling(x, w, "rank", min_periods=w)
+            w = _win(args[1])
+            return _pd_rolling(x, w, "rank", min_periods=_mp(w))
         if f in {"tsargmax", "idxmax"}:
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             return _sliding_op(x, w, lambda v, valid: np.nanargmax(np.where(valid, v, -np.inf), axis=2).astype(np.float64), full=True)
         if f in {"tsargmin", "idxmin"}:
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             return _sliding_op(x, w, lambda v, valid: np.nanargmin(np.where(valid, v, np.inf), axis=2).astype(np.float64), full=True)
         if f == "highday":
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             return _sliding_op(x, w, lambda v, valid: (w - 1 - np.nanargmax(np.where(valid, v, -np.inf), axis=2)).astype(np.float64), full=True)
         if f == "lowday":
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             return _sliding_op(x, w, lambda v, valid: (w - 1 - np.nanargmin(np.where(valid, v, np.inf), axis=2)).astype(np.float64), full=True)
         if f in {"qtl", "quantile"}:
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             q = float(args[2])
             return _pd_rolling(x, w, "quantile", min_periods=w, q=q)
         if f == "reg":
-            return self._reg(np.asarray(args[0], dtype=np.float64), int(args[1]))
+            return self._reg(np.asarray(args[0], dtype=np.float64), _win(args[1]))
         if f == "resi":
-            return self._reg(np.asarray(args[0], dtype=np.float64), int(args[1])).resid
+            return self._reg(np.asarray(args[0], dtype=np.float64), _win(args[1])).resid
         if f in {"ema_span", "ema"}:
             x = np.asarray(args[0], dtype=np.float64)
             span = float(args[1])
@@ -683,7 +688,7 @@ class FactorEvaluatorNP:
         if f in {"r", "rank"}:
             if f == "rank" and len(args) >= 2:
                 x = np.asarray(args[0], dtype=np.float64)
-                return _pd_rolling(x, int(args[1]), "rank", min_periods=int(args[1]))
+                return _pd_rolling(x, _win(args[1]), "rank", min_periods=_mp(_win(args[1])))
             return self._rank_pct(args[0])
         if f == "z":
             return self._zscore(args[0])
@@ -697,6 +702,26 @@ class FactorEvaluatorNP:
             s = np.nansum(np.abs(x), axis=1, keepdims=True)
             with np.errstate(divide="ignore", invalid="ignore"):
                 return np.where(s > 0, x / s * k, np.nan).astype(np.float64)
+        if f in {"tsmin", "tsmax", "tssum"}:
+            x = np.asarray(args[0], dtype=np.float64)
+            w = _win(args[1])
+            if f == "tsmin":
+                return _pd_rolling(x, w, "min", min_periods=_mp(w))
+            if f == "tsmax":
+                return _pd_rolling(x, w, "max", min_periods=_mp(w))
+            return _cumsum_rolling(x, w, "sum", min_periods=_mp(w))
+        if f == "count":
+            cond = np.asarray(args[0])
+            w = _win(args[1])
+            arr = np.nan_to_num(cond.astype(np.float64), nan=0.0)
+            return _cumsum_rolling(arr, w, "sum", min_periods=_mp(w))
+        if f == "vosc":
+            vol = np.asarray(args[0], dtype=np.float64)
+            short = _win(args[1])
+            long = _win(args[2])
+            ms = _cumsum_rolling(vol, short, "mean", min_periods=_mp(short))
+            ml = _cumsum_rolling(vol, long, "mean", min_periods=_mp(long))
+            return ((ms - ml) / (ml + 1e-12) * 100.0).astype(np.float64)
         if f == "ar":
             if len(args) < 5:
                 raise ValueError("AR needs 5 args")
@@ -705,7 +730,7 @@ class FactorEvaluatorNP:
                 np.asarray(args[1], dtype=np.float64),
                 np.asarray(args[2], dtype=np.float64),
                 np.asarray(args[3], dtype=np.float64),
-                int(args[4]),
+                _win(args[4]),
             )
             num = _cumsum_rolling((high - opn).astype(np.float64), n, "sum", min_periods=n)
             den = _cumsum_rolling((opn - low).astype(np.float64), n, "sum", min_periods=n)
@@ -716,7 +741,7 @@ class FactorEvaluatorNP:
                 np.asarray(args[1], dtype=np.float64),
                 np.asarray(args[2], dtype=np.float64),
                 np.asarray(args[3], dtype=np.float64),
-                int(args[4]),
+                _win(args[4]),
             )
             prev = obs_shift(cls, 1)
             num = _cumsum_rolling(np.maximum(high - prev, 0).astype(np.float64), n, "sum", min_periods=n)
@@ -724,14 +749,14 @@ class FactorEvaluatorNP:
             return (num / (den + 1e-12) * 100).astype(np.float64)
         if f == "psy":
             x = np.asarray(args[0], dtype=np.float64)
-            n = int(args[1])
+            n = _win(args[1])
             prev = obs_shift(x, 1)
             up = (x > prev).astype(np.float64)
             up = np.where(np.isfinite(prev) & np.isfinite(x), up, np.nan)
             return (_cumsum_rolling(up, n, "sum", min_periods=n) / n * 100).astype(np.float64)
         if f == "psyma":
             x = np.asarray(args[0], dtype=np.float64)
-            n, m = int(args[1]), int(args[2])
+            n, m = _win(args[1]), _win(args[2])
             prev = obs_shift(x, 1)
             up = (x > prev).astype(np.float64)
             up = np.where(np.isfinite(prev) & np.isfinite(x), up, np.nan)
@@ -743,7 +768,7 @@ class FactorEvaluatorNP:
                 np.asarray(args[0], dtype=np.float64),
                 np.asarray(args[1], dtype=np.float64),
                 np.asarray(args[2], dtype=np.float64),
-                int(args[3]),
+                _win(args[3]),
             )
             typ = ((high + low + cls) / 3.0).astype(np.float64)
             ma = _cumsum_rolling(typ, n, "mean", min_periods=n)
@@ -766,8 +791,8 @@ class FactorEvaluatorNP:
             high, low, n1, n2 = (
                 np.asarray(args[0], dtype=np.float64),
                 np.asarray(args[1], dtype=np.float64),
-                int(args[2]),
-                int(args[3]),
+                _win(args[2]),
+                _win(args[3]),
             )
             hl = (high - low).astype(np.float64)
             e1 = _obs_ewm(hl, 2.0 / (n1 + 1.0))
@@ -776,7 +801,7 @@ class FactorEvaluatorNP:
             return _cumsum_rolling(ratio, n2, "sum", min_periods=n2)
         if f == "aroonup":
             x = np.asarray(args[0], dtype=np.float64)
-            n = int(args[1])
+            n = _win(args[1])
             hd = _sliding_op(
                 x,
                 n,
@@ -786,21 +811,21 @@ class FactorEvaluatorNP:
             return ((n - hd) / n * 100).astype(np.float64)
         if f == "boll_dn":
             x = np.asarray(args[0], dtype=np.float64)
-            n, p = int(args[1]), float(args[2])
+            n, p = _win(args[1]), float(args[2])
             ma = _cumsum_rolling(x, n, "mean", min_periods=n)
             sd = _cumsum_rolling(x, n, "std", min_periods=max(2, n), ddof=1)
             return (ma - p * sd).astype(np.float64)
         if f == "pricerank":
             x = np.asarray(args[0], dtype=np.float64)
-            n = int(args[1])
-            return _pd_rolling(x, n, "rank", min_periods=n)
+            n = _win(args[1])
+            return _pd_rolling(x, n, "rank", min_periods=_mp(n))
         if f == "ols_slope":
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             return self._reg(x, w).slope
         if f == "skew":
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             import pandas as pd
 
             return (
@@ -811,7 +836,7 @@ class FactorEvaluatorNP:
             )
         if f in {"ma", "moving_average"}:
             x = np.asarray(args[0], dtype=np.float64)
-            w = int(args[1])
+            w = _win(args[1])
             return _cumsum_rolling(x, w, "mean", min_periods=w)
         raise KeyError(f"unknown formula function {fname!r}")
 
@@ -872,7 +897,7 @@ class FactorEvaluatorNP:
 
     # ---- misc rolling helpers ----
     def _window_tsrank(self, x: np.ndarray, w: int) -> np.ndarray:
-        return _pd_rolling(x, w, "rank", min_periods=w)
+        return _pd_rolling(x, w, "rank", min_periods=_mp(w))
 
     def _reg(self, x: np.ndarray, w: int) -> "_RegNP":
         if w <= 1 or x.shape[0] < w:
@@ -938,5 +963,20 @@ _CACHEABLE = {
     "highday", "lowday", "qtl", "quantile", "reg", "resi", "ema_span", "ema",
     "sma", "ar", "br", "psy", "psyma", "cci", "mass", "aroonup", "boll_dn",
     "pricerank", "ref", "delay", "delta", "z", "winsor_z",
-    "ols_slope", "skew", "ma",
+    "ols_slope", "skew", "ma", "tsmin", "tsmax", "vosc", "atr", "maemv",
+    "pdi", "mdi", "count",
 }
+
+
+def _win(v: Any) -> int:
+    """QuantDB rounds decimal window parameters to the nearest integer."""
+    return int(round(float(v)))
+
+
+def _mp(w: int) -> int:
+    """Official QuantDB formula engine requires floor(w/2)+1 valid obs."""
+    return max(1, w // 2 + 1)
+
+
+def _mp2(w: int) -> int:
+    return max(2, w // 2 + 1)
