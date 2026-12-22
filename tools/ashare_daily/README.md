@@ -22,7 +22,8 @@ tools/ashare_daily/
     index_update.py             # index_daily 用 eltdx 7709 补齐
     derive.py                   # 复权/技术指标/市场情绪/估值/features_daily
     l1.py                       # L1 因子引擎（119 列）
-    l2.py                       # L2 因子引擎（211 列）
+    l2.py                       # L2 因子引擎（211 列，适配 .tck/.img -> Wind 口径）
+    l2_ref/                     # 从 scripts/l2_alpha300_factors.zip 归档的 12 个 L2 公式模块
   tests/
     test_l2_io.py
 ```
@@ -79,5 +80,5 @@ python tools/ashare_daily/cleanup_staging.py --keep-days 7
 
 - P1：L1 日更工厂已落地并生成 20261221 全市场分区（119 列 `l1_factors` 等 8 个数据集）。
 - P2：Rust L2 采集器已完成全市场单日实测；staging 清理、校验、监控脚本齐备。
-- P3：211 列 L2 因子引擎已实现并与官方 20261218 样本逐列对照（详见进展文档）。
+- P3：211 列 L2 因子引擎已实现；公式来源已定位到归档 `scripts/l2_alpha300_factors.zip`（12 个模块）并接入 `l2_ref/`，与官方 20261218 全市场逐列对照（详见进展文档）。
 - P4：影子对比、provenance/manifest、健康检查与切换 runbook 已提供，待连续影子运行后选定 T0。

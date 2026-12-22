@@ -35,7 +35,7 @@ def _worker(task: tuple[str, dict, str, str, list[str]]) -> tuple[str, dict | No
     try:
         tck, img = l2.load_raw_for_symbol(Path(raw_root_s), date_str, symbol)
         out = {c: l1_row.get(c) for c in columns if c not in l2.L2_COLUMNS}
-        out.update(l2.compute_l2_factors(tck, img))
+        out.update(l2.compute_l2_factors(tck, img, symbol=symbol))
         return symbol, out, None
     except Exception as exc:  # noqa: BLE001
         return symbol, None, f"{type(exc).__name__}: {exc}"

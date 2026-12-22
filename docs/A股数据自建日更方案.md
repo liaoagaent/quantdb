@@ -110,7 +110,7 @@
   3. 委托/撤单（~25 列）← 逐笔委托/撤单/队列
   4. 时段/集合竞价/zone 因子（~20 列）← 竞价 + 分时段聚合
   5. 滚动派生（~10 列）← 20 日状态
-- [x] 历史重叠日校准：2026-12-18 全市场 5,218 只影子对比完成：L2 211 列中 match 53 / high 11 / medium 73 / low 74（L1 部分因输入官方 l1 全 match）；详见 `docs/P3_L2因子引擎进展.md` 与 `docs/P3_全市场影子对比_20261218.md`
+- [x] 历史重叠日校准：2026-12-18 全市场 5,218 只影子对比完成；已从 `scripts/l2_alpha300_factors.zip` 定位并接入 211 列完整公式，L2 211 列 match 84 / high 17 / medium 100 / low 10（Pearson 平均 0.967，中位 0.9998；L1 部分因输入官方 l1 全 match）；详见 `docs/P3_L2因子引擎进展.md` 与 `docs/P3_全市场影子对比_20261218.md`
 - [x] 生成 329 列 `l1_l2_factors`（118 列 L1 去 `time` + 211 列 L2；2026-12-21 全市场 5,215 行已生成）
 - [x] provenance/manifest/audit JSON（`provenance.json` / `run_manifest.json` / `audit`）；`factor_spec` 版本化（sha256 写入 provenance）
 - 验收：行数/股票集与官方日一致；各列缺失率合理；截面 Spearman/分布偏差达标；单日全市场计算耗时可控
