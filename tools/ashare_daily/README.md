@@ -9,7 +9,9 @@ tools/ashare_daily/
   README.md
   collect_l2.py                 # 封装 Rust 采集器：构造股票池 + 调用 ashare-collector
   build_daily.py                # P1 L1 日更流水线（index/复权/技术/情绪/估值/features/l1）
-  build_l2_daily.py             # L1 + 原始 L2 -> l1_l2_factors（329 列）
+  build_l2_daily.py             # L1 + 原始 L2(.tck/.img) -> l1_l2_factors（329 列）
+  build_l2_wind.py              # L1 + Wind CSV 原始 L2 -> l1_l2_factors（高精度影子/日更）
+  build_l2_elths.py             # 备选试验：elths 精确股数快照 + .tck 逐笔
   run_daily.py                  # 端到端日更入口（采集可选 + L1 + L2 + provenance/manifest）
   validate_daily.py             # 与官方重叠日逐列影子对比（JSON + Markdown）
   check_daily.py                # 监控/健康检查（分区存在、行数、NaN、原始覆盖）
@@ -23,6 +25,7 @@ tools/ashare_daily/
     derive.py                   # 复权/技术指标/市场情绪/估值/features_daily
     l1.py                       # L1 因子引擎（119 列）
     l2.py                       # L2 因子引擎（211 列，适配 .tck/.img -> Wind 口径）
+    wind_io.py                  # Wind/baidudesk 行情/逐笔成交/逐笔委托 CSV 读取与快照补齐
     l2_ref/                     # 从 scripts/l2_alpha300_factors.zip 归档的 12 个 L2 公式模块
   tests/
     test_l2_io.py
@@ -48,6 +51,11 @@ python tools/ashare_daily/build_daily.py --date 20261221
 
 # 5) L1 + L2 合并生成 l1_l2_factors（329 列）
 python tools/ashare_daily/build_l2_daily.py --date 20261221 --workers 8
+
+# 5b) 有 Wind L2 原始目录（每标的 行情.csv/逐笔成交.csv/逐笔委托.csv）时的高精度影子/日更
+python tools/ashare_daily/build_l2_wind.py --date 20261218 \
+  --wind-root D:/BaiduNetdiskDownload/20261218 --workers 12 \
+  --output-dir temp/shadow_wind_20261218_v5
 
 # 6) 端到端日更（官方 daily_unadjusted 到位后执行；--collect 可先采 L2）
 python tools/ashare_daily/run_daily.py --date 20261222 --collect --workers 8 --collect-workers 12
