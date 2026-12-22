@@ -193,7 +193,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--src",
-        default=str(REPO_ROOT / "data/ashare_build/reference/6_ml_datasets/dt=20261218/data.parquet"),
+        default=str(
+            REPO_ROOT
+            / "data/ashare_build/reference/6_ml_datasets/factor_dictionary/dt=20261218/data.parquet"
+        ),
     )
     ap.add_argument(
         "--ref",

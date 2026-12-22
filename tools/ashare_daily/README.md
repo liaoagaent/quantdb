@@ -22,7 +22,8 @@ tools/ashare_daily/
   validate_fin_sources.py       # TDX / Tushare / EastMoney 对官方历史逐列核对
   validate_reference_sources.py # 基础快照/板块/指数权重/ETF复权因子 对官方核对
   validate_factor_dictionary.py # factor_dictionary 571 列快照对官方 20261218 核对
-  build_reference_datasets.py   # 基础快照/板块/指数权重/ETF复权因子 统一构建 CLI
+  validate_etf_factors.py     # etf_factors 288 列快照对官方 20261218 核对
+  build_reference_datasets.py   # 基础快照/板块/指数权重/ETF复权因子/因子字典/ETF因子 CLI
   ashare_daily/
     __init__.py
     common.py                   # 路径/分区读写/原子写/股票池
@@ -48,6 +49,7 @@ tools/ashare_daily/
     factor_expr.py              # V5 因子公式解析器/reference pandas 求值器
     factor_expr_np.py           # NumPy 矩阵因子求值器（多进程加速）
     factor_dictionary.py        # factor_dictionary 571 列快照构建（V5 公式）
+    etf_factors.py              # etf_factors 288 列快照构建（复权 ETF 面板 + 公式）
     l2_ref/                     # 从 scripts/l2_alpha300_factors.zip 归档的 12 个 L2 公式模块
   tests/
     test_l2_io.py

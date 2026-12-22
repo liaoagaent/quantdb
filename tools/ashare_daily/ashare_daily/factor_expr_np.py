@@ -794,6 +794,25 @@ class FactorEvaluatorNP:
             x = np.asarray(args[0], dtype=np.float64)
             n = int(args[1])
             return _pd_rolling(x, n, "rank", min_periods=n)
+        if f == "ols_slope":
+            x = np.asarray(args[0], dtype=np.float64)
+            w = int(args[1])
+            return self._reg(x, w).slope
+        if f == "skew":
+            x = np.asarray(args[0], dtype=np.float64)
+            w = int(args[1])
+            import pandas as pd
+
+            return (
+                pd.DataFrame(x)
+                .rolling(w, min_periods=w)
+                .skew()
+                .to_numpy(dtype=np.float64)
+            )
+        if f in {"ma", "moving_average"}:
+            x = np.asarray(args[0], dtype=np.float64)
+            w = int(args[1])
+            return _cumsum_rolling(x, w, "mean", min_periods=w)
         raise KeyError(f"unknown formula function {fname!r}")
 
     # ---- cross-section ----
@@ -838,7 +857,7 @@ class FactorEvaluatorNP:
             x = np.where(self.universe_mask, x, np.nan)
         with np.errstate(invalid="ignore"):
             mu = np.nanmean(x, axis=1, keepdims=True)
-            sd = np.nanstd(x, axis=1, ddof=0, keepdims=True)
+            sd = np.nanstd(x, axis=1, ddof=1, keepdims=True)
             return np.where(sd > 0, (x - mu) / sd, np.nan).astype(np.float64)
 
     def _winsor_z(self, x: np.ndarray, p: float) -> np.ndarray:
@@ -919,4 +938,5 @@ _CACHEABLE = {
     "highday", "lowday", "qtl", "quantile", "reg", "resi", "ema_span", "ema",
     "sma", "ar", "br", "psy", "psyma", "cci", "mass", "aroonup", "boll_dn",
     "pricerank", "ref", "delay", "delta", "z", "winsor_z",
+    "ols_slope", "skew", "ma",
 }

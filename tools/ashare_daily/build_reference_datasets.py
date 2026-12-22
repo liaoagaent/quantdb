@@ -5,7 +5,9 @@ Datasets:
 - ``instrument_detail`` (single snapshot: Tushare bak_daily/daily_basic + TDX local)
 - ``sector_concept`` (TDX local tdxhy/tdxzs/infoharbor blocks + Tushare area)
 - ``index_weights`` (Tushare Pro index_weight monthly snapshot)
-- ``etf_adjust_factors`` (TDX local ETF day files + gbbq events)
+- ``etf_adjust_factors`` (TDX local ETF day files + gbbq events + EastMoney F10)
+- ``factor_dictionary`` (571-col V5 factor snapshot; l1_l2 base + NumPy formula engine)
+- ``etf_factors`` (288-col ETF factor snapshot; adjusted ETF panel + formula engine)
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ashare_daily.etf_adjust import build_etf_adjust_factors  # noqa: E402
+from ashare_daily.etf_factors import build_etf_factor_snapshot  # noqa: E402
+from ashare_daily.factor_dictionary import build_factor_dictionary_snapshot  # noqa: E402
 from ashare_daily.index_weights import build_index_weights  # noqa: E402
 from ashare_daily.instrument_detail import (  # noqa: E402
     DEFAULT_TUSHARE_DIR,
@@ -39,7 +43,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--datasets",
         default="all",
-        help="comma list: instrument_detail,sector_concept,index_weights",
+        help="comma list: instrument_detail,sector_concept,index_weights,etf_adjust_factors,factor_dictionary,etf_factors",
     )
     parser.add_argument(
         "--out-root",
@@ -56,6 +60,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--no-write", action="store_true")
     parser.add_argument("--write-quantdb", action="store_true")
+    parser.add_argument(
+        "--em-online",
+        action="store_true",
+        help="fetch missing ETF dividend events from EastMoney public API (rate-limited); "
+        "default uses local EastMoney cache only",
+    )
+    parser.add_argument(
+        "--adj-root",
+        default="",
+        help="optional etf_adjust_factors directory for etf_factors build",
+    )
+    parser.add_argument("--factor-workers", type=int, default=8)
+    parser.add_argument("--factor-cache-size", type=int, default=16)
     return parser.parse_args()
 
 
@@ -82,6 +99,8 @@ def main() -> int:
             "sector_concept",
             "index_weights",
             "etf_adjust_factors",
+            "factor_dictionary",
+            "etf_factors",
         ]
     else:
         datasets = [d.strip() for d in args.datasets.split(",") if d.strip()]
@@ -142,6 +161,32 @@ def main() -> int:
             end_date=trade_date,
             tdx_root=args.tdx_root,
             tushare_root=args.tushare_root,
+            write=write,
+            em_offline=not args.em_online,
+        )
+        log.info("%s", json.dumps(stats, ensure_ascii=False))
+        results.append(stats)
+    if "factor_dictionary" in datasets:
+        stats = build_factor_dictionary_snapshot(
+            trade_date,
+            out_root=out_root / "6_ml_datasets",
+            workers=args.factor_workers,
+            cache_size=args.factor_cache_size,
+            write=write,
+        )
+        log.info("%s", json.dumps(stats, ensure_ascii=False))
+        results.append(stats)
+    if "etf_factors" in datasets:
+        if args.adj_root:
+            adj_root = Path(args.adj_root)
+        else:
+            candidate = out_root / "3_financial_data" / "etf_adjust_factors"
+            adj_root = candidate if candidate.is_dir() else None
+        stats = build_etf_factor_snapshot(
+            trade_date,
+            out_root=out_root,
+            adj_root=adj_root,
+            cache_size=args.factor_cache_size * 2,
             write=write,
         )
         log.info("%s", json.dumps(stats, ensure_ascii=False))

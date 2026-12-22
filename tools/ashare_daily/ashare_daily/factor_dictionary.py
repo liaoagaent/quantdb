@@ -404,7 +404,7 @@ def build_factor_dictionary_snapshot(
     out_path = None
     if write:
         out_dir = (
-            Path(out_root)
+            Path(out_root) / "factor_dictionary"
             if out_root
             else REPO_ROOT / "data" / "ashare_build" / "reference" / "6_ml_datasets"
             / "factor_dictionary"
