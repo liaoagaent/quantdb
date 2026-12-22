@@ -64,7 +64,7 @@ def compute(stock_dir):
     # 需要配对委托和撤单, 用委托编号关联
     # 简化: 用委托到达间隔的均值近似
     if n_total > 1:
-        df_sorted = df.sort_values('seconds')
+        df_sorted = df.sort_values('seconds', kind='mergesort')
         intervals = df_sorted['seconds'].diff().dropna()
         o['flow_cancel_lifetime'] = float(intervals.mean()) if len(intervals) else np.nan
     else:
@@ -103,7 +103,7 @@ def compute(stock_dir):
     # 撤单后新挂单比率: 衡量簿重建速度
     if n_cancel > 0 and n_new > 0:
         # 按分钟分桶, 看撤单后同分钟内新挂单数
-        df_sorted = df.sort_values('seconds')
+        df_sorted = df.sort_values('seconds', kind='mergesort')
         cancel_minutes = set((df.loc[cancel_mask, 'seconds'] // 60).astype(int))
         new_in_cancel_min = new_mask & (df['seconds'] // 60).astype(int).isin(cancel_minutes)
         o['flow_order_book_rebuild'] = safe_div(int(new_in_cancel_min.sum()), n_cancel)
@@ -175,7 +175,7 @@ def compute(stock_dir):
     # flow_order_duration_p50 / p90 [2维]
     # 委托持续期需要委托-撤单配对, 简化用委托间隔分位数
     if n_total > 1:
-        df_sorted = df.sort_values('seconds')
+        df_sorted = df.sort_values('seconds', kind='mergesort')
         intervals = df_sorted['seconds'].diff().dropna()
         o['flow_order_duration_p50'] = float(intervals.quantile(0.5)) if len(intervals) else np.nan
         o['flow_order_duration_p90'] = float(intervals.quantile(0.9)) if len(intervals) else np.nan

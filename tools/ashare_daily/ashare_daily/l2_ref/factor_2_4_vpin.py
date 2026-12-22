@@ -9,7 +9,7 @@ from .hf_common import *
 def _vpin(deal, n_buckets):
     d = deal[(deal['price']>0)&(deal['volume']>0)]
     if d.empty: return np.nan
-    d = d.sort_values('seconds')
+    d = d.sort_values('seconds', kind='mergesort')
     total_vol = float(d['volume'].sum())
     if total_vol <= 0: return np.nan
     bucket_size = total_vol / n_buckets
@@ -32,7 +32,7 @@ def compute(stock_dir):
     o = {'wind_code': str(stock_dir).split('/')[-1]}
     d = deal[(deal['price']>0)&(deal['volume']>0)&(deal['side'].isin([0,1]))].copy()
     if d.empty: return None
-    d = d.sort_values('seconds').reset_index(drop=True)
+    d = d.sort_values('seconds', kind='mergesort').reset_index(drop=True)
 
     # VPIN三种粒度 [3维]
     for n, name in [(8,'8'),(20,'20'),(50,'50')]:
@@ -87,7 +87,7 @@ def compute(stock_dir):
     # micro_volume_sync [1维]
     # 个股成交量与价格变动的同步性: corr(|return|, volume)
     if len(d) > 10:
-        d_sorted = d.sort_values('seconds')
+        d_sorted = d.sort_values('seconds', kind='mergesort')
         rets = d_sorted['price'].pct_change().abs().dropna()
         vols = d_sorted['volume'].iloc[1:]
         if len(rets) == len(vols) and len(rets) > 2:

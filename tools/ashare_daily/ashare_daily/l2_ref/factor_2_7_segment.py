@@ -44,7 +44,7 @@ def compute(stock_dir):
         x = src[src['price'] > 0]
         if len(x) < 2:
             return 0.0
-        x = x.sort_values('seconds')
+        x = x.sort_values('seconds', kind='mergesort')
         bucket = (x['seconds'].to_numpy() // 300) * 300
         pv = x['price'].to_numpy(dtype=float) * x['volume'].to_numpy(dtype=float)
         tmp = pd.DataFrame({'bucket': bucket, 'pv': pv, 'volume': x['volume'].to_numpy(dtype=float)})
@@ -101,7 +101,7 @@ def compute(stock_dir):
         ca_df = snap[snap['seconds'].between(*CA_FULL)]
         ca_vol = float(ca_df['volume'].sum())
         if ca_vol <= 0 and not ca_df.empty:
-            ca_sorted = ca_df.sort_values('seconds')
+            ca_sorted = ca_df.sort_values('seconds', kind='mergesort')
             if 'cum_volume' in ca_sorted.columns:
                 last_cum = float(ca_sorted['cum_volume'].iloc[-1]) if len(ca_sorted) > 0 else 0
                 first_cum = float(ca_sorted['cum_volume'].iloc[0]) if len(ca_sorted) > 0 else 0
@@ -112,7 +112,7 @@ def compute(stock_dir):
 
     # micro_call_auction_depth_change [1维]
     if not snap.empty:
-        ca_df = snap[snap['seconds'].between(*SEG_CALL_AUCTION)].sort_values('seconds')
+        ca_df = snap[snap['seconds'].between(*SEG_CALL_AUCTION)].sort_values('seconds', kind='mergesort')
         if len(ca_df) > 1:
             total_depth = ca_df[[f'bid_vol{i}' for i in range(1,11)]].sum(axis=1) + ca_df[[f'ask_vol{i}' for i in range(1,11)]].sum(axis=1)
             if len(total_depth) > 1:
@@ -128,7 +128,7 @@ def compute(stock_dir):
 
     # micro_close_auction_impact [1维]
     if not snap.empty:
-        close_df = snap[snap['seconds'].between(*SEG_CLOSE)].sort_values('seconds')
+        close_df = snap[snap['seconds'].between(*SEG_CLOSE)].sort_values('seconds', kind='mergesort')
         if len(close_df) >= 2:
             last_tick = float(close_df.iloc[-2]['price'])
             final = float(close_df.iloc[-1]['price'])
@@ -140,7 +140,7 @@ def compute(stock_dir):
 
     # micro_close_squeeze [1维]
     if not deal.empty:
-        d = deal[deal['price']>0].sort_values('seconds').copy()
+        d = deal[deal['price']>0].sort_values('seconds', kind='mergesort').copy()
         if len(d) >= 30:
             ret_10 = d.tail(10)['price'].pct_change().sum()
             ret_30 = d.tail(30)['price'].pct_change().sum()
@@ -155,8 +155,8 @@ def compute(stock_dir):
 
     # micro_lunch_break_gap [1维]
     if not snap.empty:
-        am_close = snap[snap['seconds']<41400].sort_values('seconds')
-        pm_open = snap[snap['seconds']>=46800].sort_values('seconds')
+        am_close = snap[snap['seconds']<41400].sort_values('seconds', kind='mergesort')
+        pm_open = snap[snap['seconds']>=46800].sort_values('seconds', kind='mergesort')
         if not am_close.empty and not pm_open.empty:
             am_price = float(am_close.iloc[-1]['price'])
             pm_price = float(pm_open.iloc[0]['price'])
@@ -219,7 +219,7 @@ def _vpin_simple(d, n):
     total_vol = d['volume'].sum()
     if total_vol <= 0: return np.nan
     bucket_size = total_vol / n
-    d = d.sort_values('seconds').copy()
+    d = d.sort_values('seconds', kind='mergesort').copy()
     d['cumvol'] = d['volume'].cumsum()
     d['bucket'] = (d['cumvol']/bucket_size).astype(int)
     grp = d.groupby('bucket')

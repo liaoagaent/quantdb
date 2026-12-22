@@ -13,7 +13,7 @@ def compute(stock_dir):
     order = load_order(stock_dir)
     o = {'wind_code': str(stock_dir).split('/')[-1]}
     
-    d = deal.sort_values('seconds').reset_index(drop=True)
+    d = deal.sort_values('seconds', kind='mergesort').reset_index(drop=True)
     prices = d['price'].values
     vols = d['volume'].values
     amts = d['amount'].values
@@ -93,7 +93,7 @@ def compute(stock_dir):
     # 6. micro_adverse_selection: 逆向选择成本
     # = |成交价 - 5秒后中间价| / 成交价
     if not snap.empty:
-        snap_sorted = snap.sort_values('seconds')
+        snap_sorted = snap.sort_values('seconds', kind='mergesort')
         snap_secs = snap_sorted['seconds'].values
         snap_mid = ((snap_sorted['bid_price1'] + snap_sorted['ask_price1']) / 2).values
         adverse_costs = []
@@ -112,7 +112,7 @@ def compute(stock_dir):
     # 7. micro_realized_spread: 已实现价差(实际逆向选择成本)
     # = (成交价 - 5秒后中间价) × 方向 / 成交价
     if not snap.empty and len(d) > 20:
-        snap_sorted = snap.sort_values('seconds')
+        snap_sorted = snap.sort_values('seconds', kind='mergesort')
         snap_secs = snap_sorted['seconds'].values
         snap_mid = ((snap_sorted['bid_price1'] + snap_sorted['ask_price1']) / 2).values
         realized = []
@@ -133,7 +133,7 @@ def compute(stock_dir):
     # = 逆向选择成本 / 有效价差
     if not snap.empty:
         esp = o.get('micro_adverse_selection', np.nan)
-        snap_s = snap.sort_values('seconds')
+        snap_s = snap.sort_values('seconds', kind='mergesort')
         if esp is not None and esp == esp:
             avg_spread = float(np.nanmean((snap_s['ask_price1'] - snap_s['bid_price1']).values / 
                          np.where(((snap_s['bid_price1'] + snap_s['ask_price1']) / 2) > 0,
@@ -168,7 +168,7 @@ def compute(stock_dir):
     # 10. micro_price_discovery: 价格发现效率
     # Hasbrouck信息份额近似: 成交对中间价变化的贡献比
     if not snap.empty and n > 20:
-        snap_sorted = snap.sort_values('seconds')
+        snap_sorted = snap.sort_values('seconds', kind='mergesort')
         snap_mid = ((snap_sorted['bid_price1'] + snap_sorted['ask_price1']) / 2).values
         mid_returns = np.diff(snap_mid)
         mid_returns = mid_returns[np.isfinite(mid_returns)]

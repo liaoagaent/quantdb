@@ -28,7 +28,7 @@ def compute(stock_dir):
     # --- Amihud基础 ---
     amihud_values = []
     if not deal.empty:
-        d = deal[deal['price']>0].sort_values('seconds').copy()
+        d = deal[deal['price']>0].sort_values('seconds', kind='mergesort').copy()
         if len(d) >= 3:
             d['bucket'] = (d['seconds']//300)*300
             bars = _vwap_bars(d)
@@ -106,7 +106,7 @@ def compute(stock_dir):
 
     # micro_liquidity_close [1维]
     if not deal.empty:
-        d_close = deal[(deal['price']>0)&(deal['seconds'].between(*SEG_CLOSE))].sort_values('seconds').copy()
+        d_close = deal[(deal['price']>0)&(deal['seconds'].between(*SEG_CLOSE))].sort_values('seconds', kind='mergesort').copy()
         if len(d_close) >= 3:
             d_close['bucket'] = (d_close['seconds']//300)*300
             bars = _vwap_bars(d_close)
@@ -127,7 +127,7 @@ def compute(stock_dir):
 
     # micro_liquidity_roll [1维]
     if not deal.empty and len(deal) >= 10:
-        d = deal[deal['price']>0].sort_values('seconds')
+        d = deal[deal['price']>0].sort_values('seconds', kind='mergesort')
         dprice = d['price'].diff().dropna().to_numpy(dtype=float)
         if len(dprice) > 2 and np.std(dprice[:-1]) > 0 and np.std(dprice[1:]) > 0:
             cov = -float(np.corrcoef(dprice[:-1], dprice[1:])[0, 1])
@@ -144,7 +144,7 @@ def compute(stock_dir):
             avg_spread = float((df['ask_price1']-df['bid_price1']).mean())
             avg_impact = np.nan
             if not deal.empty and len(deal) >= 3:
-                d = deal[deal['price']>0].sort_values('seconds')
+                d = deal[deal['price']>0].sort_values('seconds', kind='mergesort')
                 dprice = np.abs(np.diff(d['price'].values))
                 avg_impact = float(np.mean(dprice))
             if avg_impact == avg_impact:
@@ -164,7 +164,7 @@ def compute(stock_dir):
 
     # micro_liquidity_concentration [1维]
     if not deal.empty:
-        d = deal[deal['price']>0].sort_values('seconds').copy()
+        d = deal[deal['price']>0].sort_values('seconds', kind='mergesort').copy()
         d['bucket'] = (d['seconds']//300)*300
         vol_5min = d.groupby('bucket')['volume'].sum()
         total_vol = float(vol_5min.sum())

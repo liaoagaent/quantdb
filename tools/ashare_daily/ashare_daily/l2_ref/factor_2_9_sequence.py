@@ -9,7 +9,7 @@ def compute(stock_dir):
     deal = load_deal(stock_dir)
     if deal.empty: return None
     o = {'wind_code': str(stock_dir).split('/')[-1]}
-    d = deal[deal['price']>0].sort_values('seconds').reset_index(drop=True).copy()
+    d = deal[deal['price']>0].sort_values('seconds', kind='mergesort').reset_index(drop=True).copy()
     n = len(d)
     if n < 2: return None
 

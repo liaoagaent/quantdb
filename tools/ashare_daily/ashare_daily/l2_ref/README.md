@@ -30,6 +30,10 @@
 - `factor_2_5_depth.py`：`micro_depth_slope` 计算 mask 排除价格为 0 的无效深档（原始
   TDX `.img` 偶发“有量无价” stale 档位；Wind 原数据无此异常），并向量化该列；
   `micro_depth_recovery` 同样向量化。
+- **所有模块的 `sort_values('seconds')` 统一改为 `kind='mergesort'`**：TDX 逐笔同一毫秒存在
+  多笔成交，默认 quicksort 会打乱同毫秒顺序，导致 VPIN/RV/跳跃/信息份额/冲击衰减等列偏差；
+  稳定排序保留原始成交序列，全市场影子 L2 低相关列由 10 降至 5、match 由 84 升至 138。
+- 公开公式核对记录见 `docs/L2公式联网核对.md`。
 
 ## 口径要点
 

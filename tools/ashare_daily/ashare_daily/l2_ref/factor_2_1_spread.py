@@ -22,8 +22,8 @@ def compute(stock_dir):
     # deal合并到snapshot
     if not deal.empty:
         d = deal[deal['price']>0].copy()
-        d = d.sort_values('seconds')
-        df = df.sort_values('seconds')
+        d = d.sort_values('seconds', kind='mergesort')
+        df = df.sort_values('seconds', kind='mergesort')
         d['mid_at_deal'] = np.interp(d['seconds'].values, df['seconds'].values, df['mid'].values)
         d['bid_at_deal'] = np.interp(d['seconds'].values, df['seconds'].values, df['bid_price1'].values)
         d['ask_at_deal'] = np.interp(d['seconds'].values, df['seconds'].values, df['ask_price1'].values)
@@ -126,7 +126,7 @@ def compute(stock_dir):
 
     # micro_spread_vol_ratio [1维]
     if not deal.empty and len(deal) > 5:
-        d_sorted = deal.sort_values('seconds')
+        d_sorted = deal.sort_values('seconds', kind='mergesort')
         price_series = d_sorted['price']
         rv_proxy = price_series.pct_change().std() * np.sqrt(240)
         if rv_proxy and rv_proxy > 0 and np.isfinite(rv_proxy):

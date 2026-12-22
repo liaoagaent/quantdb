@@ -76,7 +76,7 @@ def compute(stock_dir):
         o[f'flow_imbalance_{name}'] = safe_div(float((sa*sb).sum())-float((sa*ss).sum()), float(sa.sum()))
 
     # flow_imbalance_autocorr [1维]
-    d_sorted = d.sort_values('seconds').copy()
+    d_sorted = d.sort_values('seconds', kind='mergesort').copy()
     d_sorted['bucket'] = (d_sorted['seconds']//300)*300
     d_sorted['buy_amt'] = d_sorted['amount'] * (d_sorted['side']==0)
     d_sorted['sell_amt'] = d_sorted['amount'] * (d_sorted['side']==1)
@@ -105,7 +105,7 @@ def compute(stock_dir):
         o['flow_imbalance_revert_speed'] = np.nan
 
     # flow_consistency [1维]
-    sides = d.sort_values('seconds')['side'].values
+    sides = d.sort_values('seconds', kind='mergesort')['side'].values
     if len(sides) > 1:
         same = np.sum(sides[1:] == sides[:-1])
         o['flow_consistency'] = safe_div(int(same), len(sides)-1)
@@ -114,7 +114,7 @@ def compute(stock_dir):
 
     # flow_money_flow_index [1维]
     # 上涨正资金 - 下跌正资金
-    d_sorted2 = d.sort_values('seconds').copy()
+    d_sorted2 = d.sort_values('seconds', kind='mergesort').copy()
     if len(d_sorted2) > 1:
         price_diff = d_sorted2['price'].diff().fillna(0)
         up = (price_diff > 0).astype(float)
