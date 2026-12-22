@@ -20,6 +20,9 @@ tools/ashare_daily/
   build_tdx_financial.py        # 本地 TDX 专业财务 gpcw + gbbq -> 官方 7 财务表/分红因子
   fetch_fin_announcements.py    # 公告日期缓存（Tushare API / EastMoney）
   validate_fin_sources.py       # TDX / Tushare / EastMoney 对官方历史逐列核对
+  validate_reference_sources.py # 基础快照/板块/指数权重/ETF复权因子 对官方核对
+  validate_factor_dictionary.py # factor_dictionary 571 列快照对官方 20261218 核对
+  build_reference_datasets.py   # 基础快照/板块/指数权重/ETF复权因子 统一构建 CLI
   ashare_daily/
     __init__.py
     common.py                   # 路径/分区读写/原子写/股票池
@@ -35,6 +38,16 @@ tools/ashare_daily/
     tushare_fin.py              # D:\tushare-data 本地 VIP 表/交易日历/公告日期适配
     eastmoney_fin.py            # EastMoney F10 财报/指标/股东/股本/分红/公司资料适配
     fin_compare.py              # 多源与官方历史逐列对齐核对/报告
+    eastmoney_fund.py           # EastMoney F10 ETF 分红/拆分事件抓取与缓存
+    etf_adjust.py               # ETF 复权因子构建（TDX gbbq + EastMoney 分红）
+    tdx_local.py                # TDX 本地行业/地区/概念板块解析
+    tushare_api.py              # Tushare Pro API（带磁盘缓存，token 读环境/.env）
+    instrument_detail.py        # 基础快照 instrument_detail 多源构建
+    sector_concept.py           # 板块成分 sector_concept 构建
+    index_weights.py            # 指数权重 index_weights 构建
+    factor_expr.py              # V5 因子公式解析器/reference pandas 求值器
+    factor_expr_np.py           # NumPy 矩阵因子求值器（多进程加速）
+    factor_dictionary.py        # factor_dictionary 571 列快照构建（V5 公式）
     l2_ref/                     # 从 scripts/l2_alpha300_factors.zip 归档的 12 个 L2 公式模块
   tests/
     test_l2_io.py

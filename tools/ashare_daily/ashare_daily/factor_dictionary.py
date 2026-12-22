@@ -1,0 +1,458 @@
+"""Build / validate ``6_ml_datasets/factor_dictionary`` (V5, 571 columns).
+
+The 231 base columns are copied from the official ``l1_l2_factors`` partition;
+the remaining 340 formula columns are evaluated from the V5 dictionary
+``quantdb_factor_v5.V5_FIELDS`` on a wide stock panel (daily_backward prices
+blended with l1_l2 cell corrections, valuation fundamentals and 000001.SH
+benchmark).  Evaluation runs on float64 NumPy matrices in worker processes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import numpy as np
+import pandas as pd
+
+from .factor_expr_np import (
+    FactorEvaluatorNP,
+    _cumsum_rolling,
+    obs_shift,
+)
+from .fin_schema import REPO_ROOT, cache_dir, load_legacy_schemas
+
+log = logging.getLogger("ashare_daily.factor_dictionary")
+
+SCHEMA_KEY = "6_ml_datasets/factor_dictionary"
+DEFAULT_LOOKBACK = 900
+VALUATION_FIELDS = [
+    "total_mv",
+    "float_mv",
+    "net_profit_ttm",
+    "equity",
+    "pb",
+    "pe_ttm",
+    "total_capital",
+    "circulating_capital",
+    "annual_net_profit",
+    "revenue_ttm",
+]
+BENCHMARKS = ("000905.SH",)
+
+
+def _dq(path: Path) -> str:
+    return str(path).replace("\\", "/")
+
+
+def _panel_cache_path(end_date: str, lookback: int) -> Path:
+    return cache_dir() / "factor_panel" / f"panel_{end_date}_{lookback}.npz"
+
+
+def load_panel(
+    end_date: str,
+    *,
+    lookback: int = DEFAULT_LOOKBACK,
+    data_root: str | Path | None = None,
+    refresh: bool = False,
+) -> Path:
+    """Build/load a wide cache panel for ``end_date`` and return its npz path."""
+    end_date = str(end_date).replace("-", "")[:8]
+    cache = _panel_cache_path(end_date, lookback)
+    if cache.is_file() and not refresh:
+        return cache
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    root = Path(data_root) if data_root else REPO_ROOT / "data" / "quantdb"
+    con = duckdb.connect()
+    try:
+        # trading dates from daily_backward partitions
+        part_dir = root / "1_kline_data" / "daily_backward"
+        all_dates = sorted(
+            p.name[3:]
+            for p in part_dir.glob("dt=*")
+            if p.name[3:].isdigit() and p.name[3:] <= end_date
+        )
+        if not all_dates:
+            raise RuntimeError(f"no daily_backward partitions <= {end_date}")
+        dates = all_dates[-lookback:]
+        start_date = dates[0]
+        t0 = time.time()
+        bw_glob = _dq(root / "1_kline_data" / "daily_backward" / "dt=*" / "data.parquet")
+        bw = con.execute(
+            f"""
+            SELECT symbol, time, open, high, low, close, volume, amount
+            FROM read_parquet('{bw_glob}')
+            WHERE time >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
+              AND time <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
+            """
+        ).fetchdf()
+        log.info("panel base rows=%d symbols=%d (%.1fs)", len(bw), bw["symbol"].nunique(), time.time() - t0)
+        bw = bw.sort_values(["symbol", "time"])
+        symbols_set = set(bw["symbol"].astype(str))
+        idx = pd.to_datetime(
+            [f"{d[:4]}-{d[4:6]}-{d[6:]}" for d in dates]
+        )
+        start_ts = idx[0]
+        end_ts = idx[-1]
+        W: dict[str, pd.DataFrame] = {}
+        for col in ["open", "high", "low", "close", "volume", "amount"]:
+            W[col] = bw.pivot(index="time", columns="symbol", values=col).reindex(
+                index=idx
+            )
+        # l1_l2 corrections (later snapshots update a handful of adjusted prices)
+        l2_glob = _dq(root / "6_ml_datasets" / "l1_l2_factors" / "dt=*" / "data.parquet")
+        l2 = con.execute(
+            f"""
+            SELECT symbol, date, open, high, low, close, volume, amount
+            FROM read_parquet('{l2_glob}')
+            WHERE date >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
+              AND date <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
+            """
+        ).fetchdf()
+        log.info("panel l2 rows=%d (%.1fs)", len(l2), time.time() - t0)
+        l2 = l2.sort_values(["symbol", "date"])
+        l2_syms = sorted(set(l2["symbol"].astype(str)))
+        all_syms = sorted(symbols_set | set(l2_syms))
+        cols = pd.Index(all_syms)
+        for col in list(W):
+            W[col] = W[col].reindex(columns=cols)
+        for col in ["open", "high", "low", "close", "volume", "amount"]:
+            piv = l2.pivot(index="date", columns="symbol", values=col).reindex(
+                index=idx, columns=cols
+            )
+            arr = W[col].to_numpy(dtype=np.float64, copy=True)
+            l2arr = piv.to_numpy(dtype=np.float64)
+            mask = np.isfinite(l2arr)
+            arr[mask] = l2arr[mask]
+            W[col] = pd.DataFrame(arr, index=idx, columns=cols)
+        del bw, l2
+        # unadjusted close -> adjusted vwap
+        raw_glob = _dq(root / "1_kline_data" / "daily_unadjusted" / "dt=*" / "data.parquet")
+        raw = con.execute(
+            f"""
+            SELECT symbol, time, close FROM read_parquet('{raw_glob}')
+            WHERE time >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
+              AND time <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
+            """
+        ).fetchdf()
+        rawc = raw.pivot(index="time", columns="symbol", values="close").reindex(
+            index=idx, columns=cols
+        )
+        adj = W["close"] / rawc
+        vwap = (W["amount"] * 10000.0 * adj / (W["volume"] + 1e-12)).astype(np.float64)
+        # valuation fields
+        val_glob = _dq(root / "5_technical_derived" / "valuation" / "dt=*" / "data.parquet")
+        val = con.execute(
+            f"""
+            SELECT symbol, time, {', '.join(VALUATION_FIELDS)}
+            FROM read_parquet('{val_glob}')
+            WHERE time >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
+              AND time <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
+            """
+        ).fetchdf()
+        log.info("panel valuation rows=%d (%.1fs)", len(val), time.time() - t0)
+        val = val.sort_values(["symbol", "time"])
+        val_cols = sorted(set(val["symbol"].astype(str)) | set(all_syms))
+        cols = pd.Index(val_cols)
+        for k in list(W):
+            W[k] = W[k].reindex(columns=cols)
+        vwap = vwap.reindex(columns=cols)
+        V: dict[str, np.ndarray] = {}
+        for col in VALUATION_FIELDS:
+            V[col] = (
+                val.pivot(index="time", columns="symbol", values=col)
+                .reindex(index=idx, columns=cols)
+                .to_numpy(dtype=np.float64)
+            )
+        del val, raw, rawc
+        arrays: dict[str, Any] = {}
+        for k, df in W.items():
+            arrays[f"W_{k}"] = df.to_numpy(dtype=np.float64)
+        arrays["W_vwap"] = vwap.to_numpy(dtype=np.float64)
+        for k, arr in V.items():
+            arrays[f"V_{k}"] = arr
+        # benchmark index
+        idx_glob = _dq(root / "1_kline_data" / "index_daily" / "dt=*" / "data.parquet")
+        bidx = con.execute(
+            f"""
+            SELECT symbol, time, open, close FROM read_parquet('{idx_glob}')
+            WHERE time >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
+              AND time <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
+            """
+        ).fetchdf()
+        for bench in BENCHMARKS:
+            sub = bidx[bidx["symbol"].astype(str) == bench]
+            sub = sub.set_index("time").reindex(idx)
+            for col in ["open", "close"]:
+                arrays[f"B_{bench}_{col}"] = sub[col].to_numpy(dtype=np.float64)
+        arrays["dates"] = np.array(dates)
+        arrays["symbols"] = np.array(list(cols))
+        tmp = cache.with_suffix(".tmp.npz")
+        np.savez_compressed(tmp, **arrays)
+        tmp.replace(cache)
+        log.info("panel cache saved %s (%.1fs)", cache, time.time() - t0)
+    finally:
+        con.close()
+    return cache
+
+
+def load_base_variables(panel_npz: str | Path) -> tuple[dict[str, np.ndarray], list[str], list[str]]:
+    d = np.load(panel_npz, allow_pickle=True)
+    dates = [str(x) for x in d["dates"]]
+    symbols = [str(x) for x in d["symbols"]]
+    def M(k: str) -> np.ndarray:
+        return np.asarray(d[k], dtype=np.float64)
+    o, h, l, c = M("W_open"), M("W_high"), M("W_low"), M("W_close")
+    v, amt, vwap = M("W_volume"), M("W_amount"), M("W_vwap")
+    V = {k: M("V_" + k) for k in VALUATION_FIELDS}
+    dc = obs_shift(c, 1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ret = (c / dc - 1.0).astype(np.float64)
+        log_vol = np.log(v + 1.0).astype(np.float64)
+    b_close = np.asarray(d["B_000905.SH_close"], dtype=np.float64)
+    b_open = np.asarray(d["B_000905.SH_open"], dtype=np.float64)
+    n = len(b_close)
+    shape = c.shape
+    def b2(arr: np.ndarray) -> np.ndarray:
+        return np.broadcast_to(arr[:, None], shape).copy()
+    b_c = b2(b_close)
+    b_o = b2(b_open)
+    b_ret = (b_c / obs_shift(b_c, 1) - 1.0).astype(np.float64)
+    A = (amt * 10000.0).astype(np.float64)
+    turn = v / np.where(V["circulating_capital"] > 0, V["circulating_capital"], np.nan)
+    roe = V["net_profit_ttm"] / np.where(V["equity"] != 0, V["equity"], np.nan) * 100.0
+    adv20 = _cumsum_rolling((amt * 10000.0).astype(np.float64), 20, "mean", min_periods=20)
+    variables = {
+        "o": o, "h": h, "l": l, "c": c, "v": v,
+        "open": o, "high": h, "low": l, "close": c, "volume": v,
+        "amount": amt, "A": A, "vwap": vwap,
+        "ret": ret, "returns": ret, "dc": dc, "log_vol": log_vol,
+        "turn": turn, "mv": V["total_mv"], "np_ttm": V["net_profit_ttm"],
+        "pb": V["pb"], "roe": roe, "pe_ttm": V["pe_ttm"],
+        "bench_ret": b_ret, "bench_c": b_c, "bench_o": b_o,
+        "adv20": adv20,
+    }
+    return variables, dates, symbols
+
+
+def _fd_columns() -> list[str]:
+    return list(load_legacy_schemas()["factor_dictionary"]["columns"])
+
+
+def _l2_columns() -> set[str]:
+    import pyarrow.parquet as pq
+
+    latest = sorted((REPO_ROOT / "data" / "quantdb" / "6_ml_datasets" / "l1_l2_factors").glob("dt=*"))
+    if not latest:
+        raise FileNotFoundError("l1_l2_factors partitions not found")
+    return set(pq.read_schema(latest[-1] / "data.parquet").names)
+
+
+def extra_formula_columns() -> list[str]:
+    fd_cols = _fd_columns()
+    l2_cols = _l2_columns()
+    return [c for c in fd_cols if c not in l2_cols]
+
+
+def base_columns() -> list[str]:
+    fd_cols = _fd_columns()
+    l2_cols = _l2_columns()
+    return [c for c in fd_cols if c in l2_cols]
+
+
+COLUMN_FORMULA_OVERRIDES: dict[str, str] = {
+    "gtja_023": (
+        "SMA(IF(CLOSE>DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1) / ("
+        "SMA(IF(CLOSE>DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1) + "
+        "SMA(IF(CLOSE<=DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1))*100"
+    ),
+    # Verified against official snapshot dt=20261218: these columns were
+    # computed without the extra skew/kurtosis or std^3 normalization terms
+    # present in the V5 dictionary formula text.
+    "feat_asrf_01": "-1 * STD(ret, 60)",
+    "feat_noise_skew": "Z(MEAN(POWER(ret - bench_ret, 3), 60))",
+    "feat_noise_skew_ma21": "MEAN(Z(MEAN(POWER(ret - bench_ret, 3), 60)), 21)",
+}
+
+
+def _worker_init(panel_npz: str, cache_size: int) -> None:
+    global _G_EVAL, _G_LAST_IDX
+    vars_, dates, symbols = load_base_variables(panel_npz)
+    _G_EVAL = FactorEvaluatorNP(vars_, cache_size=cache_size)
+    _G_SYMBOLS = symbols
+    _G_LAST_IDX = len(dates) - 1
+
+
+def _worker_eval(name: str) -> tuple[str, Any, str | None]:
+    from backend.services.engine.data_platform.quantdb_factor_v5 import V5_FIELDS
+
+    try:
+        meta = V5_FIELDS.get(name)
+        formula = COLUMN_FORMULA_OVERRIDES.get(name) or str((meta or {}).get("formula") or "")
+        if not formula.strip():
+            return name, None, "missing formula"
+        res = _G_EVAL.evaluate(formula)
+        if isinstance(res, np.ndarray):
+            if res.ndim == 2:
+                res = res[_G_LAST_IDX]
+            return name, np.asarray(res, dtype=np.float64), None
+        return name, np.full(len(_G_SYMBOLS), float(res), dtype=np.float64), None
+    except Exception as exc:  # noqa: BLE001
+        return name, None, f"{type(exc).__name__}: {exc}"
+
+
+def evaluate_extra_columns(
+    panel_npz: str | Path,
+    *,
+    columns: list[str] | None = None,
+    workers: int = 8,
+    cache_size: int = 16,
+) -> tuple[dict[str, np.ndarray], dict[str, str], list[str]]:
+    cols = columns or extra_formula_columns()
+    panel_npz = str(panel_npz)
+    results: dict[str, np.ndarray] = {}
+    errors: dict[str, str] = {}
+    if workers <= 1:
+        _worker_init(panel_npz, cache_size)
+        symbols = list(_G_SYMBOLS)
+        for name in cols:
+            _, arr, err = _worker_eval(name)
+            if err or arr is None:
+                errors[name] = err or "empty"
+            else:
+                results[name] = arr
+        return results, errors, symbols
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        initializer=_worker_init,
+        initargs=(panel_npz, cache_size),
+    ) as pool:
+        futs = {pool.submit(_worker_eval, name): name for name in cols}
+        done = 0
+        for fut in as_completed(futs):
+            name, arr, err = fut.result()
+            done += 1
+            if err or arr is None:
+                errors[name] = err or "empty"
+            else:
+                results[name] = arr
+            if done % 20 == 0:
+                log.info("evaluated %d/%d (errors=%d)", done, len(cols), len(errors))
+            last_symbols = None
+    # symbols from panel
+    d = np.load(panel_npz, allow_pickle=True)
+    symbols = [str(x) for x in d["symbols"]]
+    return results, errors, symbols
+
+
+def build_factor_dictionary_snapshot(
+    end_date: str,
+    *,
+    out_root: str | Path | None = None,
+    data_root: str | Path | None = None,
+    lookback: int = DEFAULT_LOOKBACK,
+    workers: int = 8,
+    cache_size: int = 16,
+    write: bool = True,
+    panel_refresh: bool = False,
+) -> dict[str, Any]:
+    end_date = str(end_date).replace("-", "")[:8]
+    t0 = time.time()
+    panel_path = load_panel(end_date, lookback=lookback, data_root=data_root, refresh=panel_refresh)
+    results, errors, symbols = evaluate_extra_columns(
+        panel_path, workers=workers, cache_size=cache_size
+    )
+    root = Path(data_root) if data_root else REPO_ROOT / "data" / "quantdb"
+    l2_path = root / "6_ml_datasets" / "l1_l2_factors" / f"dt={end_date}" / "data.parquet"
+    if not l2_path.is_file():
+        raise FileNotFoundError(l2_path)
+    l2 = pd.read_parquet(l2_path)
+    l2["symbol"] = l2["symbol"].astype(str)
+    fd_cols = _fd_columns()
+    bcols = base_columns()
+    base_part = l2[["symbol"] + [c for c in bcols if c != "symbol" and c in l2.columns]].copy()
+    base_part["date"] = pd.Timestamp(end_date)
+    base_part = base_part.sort_values("symbol").reset_index(drop=True)
+    sym_idx = {s: i for i, s in enumerate(symbols)}
+    base_syms = base_part["symbol"].astype(str).tolist()
+    col_data: dict[str, Any] = {
+        "symbol": base_part["symbol"].values,
+        "date": pd.Timestamp(end_date),
+    }
+    out_len = len(base_part)
+    for c in fd_cols:
+        if c in ("symbol", "date"):
+            continue
+        if c in results:
+            arr = results[c]
+            idx_arr = np.array([sym_idx.get(s, -1) for s in base_syms], dtype=np.int64)
+            vals = np.full(out_len, np.nan, dtype=np.float64)
+            good = idx_arr >= 0
+            vals[good] = arr[idx_arr[good]]
+            col_data[c] = vals
+        elif c in base_part.columns:
+            col_data[c] = base_part[c].to_numpy()
+        else:
+            col_data[c] = np.full(out_len, np.nan, dtype=np.float64)
+    out = pd.DataFrame(col_data)[fd_cols]
+    out_path = None
+    if write:
+        out_dir = (
+            Path(out_root)
+            if out_root
+            else REPO_ROOT / "data" / "ashare_build" / "reference" / "6_ml_datasets"
+            / "factor_dictionary"
+        )
+        target = out_dir / f"dt={end_date}" / "data.parquet"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.parent / ".tmp-data.parquet"
+        out.to_parquet(tmp, index=False)
+        tmp.replace(target)
+        out_path = str(target)
+    return {
+        "dataset": "factor_dictionary",
+        "end_date": end_date,
+        "rows": len(out),
+        "columns": len(out.columns),
+        "extra_ok": len(results),
+        "extra_errors": len(errors),
+        "error_sample": dict(list(errors.items())[:12]),
+        "output": out_path,
+        "elapsed_seconds": round(time.time() - t0, 1),
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--date", required=True)
+    ap.add_argument("--data-root", default="")
+    ap.add_argument("--out-root", default="")
+    ap.add_argument("--lookback", type=int, default=DEFAULT_LOOKBACK)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--cache-size", type=int, default=16)
+    ap.add_argument("--no-write", action="store_true")
+    ap.add_argument("--refresh-panel", action="store_true")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    rep = build_factor_dictionary_snapshot(
+        args.date,
+        out_root=Path(args.out_root) if args.out_root else None,
+        data_root=Path(args.data_root) if args.data_root else None,
+        lookback=args.lookback,
+        workers=args.workers,
+        cache_size=args.cache_size,
+        write=not args.no_write,
+        panel_refresh=args.refresh_panel,
+    )
+    print(json.dumps(rep, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .eastmoney_fund import load_em_fund_events_batch
 from .fin_schema import dataset_columns
 from .tdx_local import DEFAULT_TDX_DIR
 from .tdx_fin import write_frame_atomic
@@ -215,6 +216,67 @@ def _discover_funds(tdx_root: Path, end_date: str) -> list[tuple[str, Path]]:
     return out
 
 
+def merge_em_dividend_events(
+    raw_events: list[dict[str, Any]],
+    em_events: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Merge EastMoney F10 dividend events into TDX gbbq events.
+
+    EastMoney provides cleaner per-10-share cash amounts and, for a few money
+    market ETFs, the effective 除息日 differs from TDX gbbq by one day.  TDX
+    events remain authoritative for splits (category 11) and for dividends not
+    covered by EastMoney.
+    """
+    tdx_divs = [dict(e) for e in raw_events if int(e.get("category", 0)) == 1]
+    others = [dict(e) for e in raw_events if int(e.get("category", 0)) != 1]
+    em_divs: list[dict[str, Any]] = []
+    for div in (em_events or {}).get("dividends", []) or []:
+        date8 = str(div.get("ex_date", "")).replace("-", "")
+        try:
+            interest = float(div.get("interest", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if len(date8) != 8 or not date8.isdigit() or interest <= 0:
+            continue
+        em_divs.append(
+            {
+                "date": date8,
+                "category": 1,
+                "interest": round(interest, 4),
+                "stock_bonus": 0.0,
+            }
+        )
+    used = [False] * len(tdx_divs)
+    merged: list[dict[str, Any]] = []
+    for em in sorted(em_divs, key=lambda item: item["date"]):
+        em_ts = pd.Timestamp(em["date"])
+        best_idx = -1
+        best_key: tuple[int, float] | None = None
+        for idx, tdx in enumerate(tdx_divs):
+            if used[idx]:
+                continue
+            day_diff = abs((pd.Timestamp(str(tdx["date"])) - em_ts).days)
+            if day_diff > 10:
+                continue
+            amount_diff = abs(float(tdx.get("interest", 0.0)) - em["interest"])
+            tol = max(0.02, abs(em["interest"]) * 0.05)
+            if amount_diff > tol:
+                continue
+            key = (day_diff, amount_diff)
+            if best_key is None or key < best_key:
+                best_key = key
+                best_idx = idx
+        if best_idx >= 0:
+            used[best_idx] = True
+        merged.append(em)
+    for idx, tdx in enumerate(tdx_divs):
+        if not used[idx]:
+            merged.append(tdx)
+    merged.extend(others)
+    merged.sort(key=lambda item: (str(item["date"]), int(item["category"])))
+    return merged
+
+
 def build_etf_adjust_factors(
     out_root: str | Path,
     *,
@@ -224,6 +286,11 @@ def build_etf_adjust_factors(
     tushare_root: str | Path = r"D:\tushare-data",
     write: bool = True,
     workers: int = 8,
+    use_eastmoney: bool = True,
+    refresh_events: bool = False,
+    em_cache_root: str | Path | None = None,
+    em_offline: bool = False,
+    em_require_tdx_history: bool = True,
 ) -> dict[str, Any]:
     end_date = str(end_date).replace("-", "")[:8]
     tdx_path = Path(tdx_root)
@@ -231,6 +298,28 @@ def build_etf_adjust_factors(
         gbbq_path = tdx_path / "T0002" / "hq_cache" / "gbbq"
     events = _load_fund_events(gbbq_path, end_date)
     funds = _discover_funds(tdx_path, end_date)
+    if use_eastmoney:
+        em_map = load_em_fund_events_batch(
+            [symbol for symbol, _ in funds],
+            cache_root=em_cache_root,
+            refresh=refresh_events,
+            workers=max(1, min(workers + 4, 16)),
+            offline=em_offline,
+        )
+        for symbol, raw in events.items():
+            events[symbol] = merge_em_dividend_events(
+                raw, em_map.get(symbol)
+            )
+        if not em_require_tdx_history:
+            # EastMoney-only funds can be added explicitly, but by default we
+            # keep the TDX event universe so EastMoney pages with fund-code
+            # history inherited from another fund cannot introduce events
+            # unsupported by the official baseline.
+            for symbol, em_events in em_map.items():
+                if symbol not in events:
+                    merged = merge_em_dividend_events([], em_events)
+                    if merged:
+                        events[symbol] = merged
     base = Path(out_root) / ETF_REL_DIR
     if write:
         base.mkdir(parents=True, exist_ok=True)
