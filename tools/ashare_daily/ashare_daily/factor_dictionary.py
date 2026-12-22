@@ -214,7 +214,8 @@ def load_base_variables(panel_npz: str | Path) -> tuple[dict[str, np.ndarray], l
     dc = obs_shift(c, 1)
     with np.errstate(divide="ignore", invalid="ignore"):
         ret = (c / dc - 1.0).astype(np.float64)
-        log_vol = np.log(v + 1.0).astype(np.float64)
+        # Official factor engine defines log_vol = LOG(volume); zero-volume days are missing.
+        log_vol = np.where(v > 0, np.log(np.where(v > 0, v, np.nan)), np.nan).astype(np.float64)
     b_close = np.asarray(d["B_000905.SH_close"], dtype=np.float64)
     b_open = np.asarray(d["B_000905.SH_open"], dtype=np.float64)
     n = len(b_close)
@@ -278,6 +279,13 @@ COLUMN_FORMULA_OVERRIDES: dict[str, str] = {
     "feat_asrf_01": "-1 * STD(ret, 60)",
     "feat_noise_skew": "Z(MEAN(POWER(ret - bench_ret, 3), 60))",
     "feat_noise_skew_ma21": "MEAN(Z(MEAN(POWER(ret - bench_ret, 3), 60)), 21)",
+    # QuantDB official snapshot values effectively omit the final /STD(ret,20)
+    # (matches 99.96% within 5e-3 vs 84.7% for the documented formula).
+    "feat_pidx_pi": "ABS(MIN2(MEAN(ret, 20), 0))",
+    # Official values drop the daily /MEAN(turn,20) denominator from the V5 text.
+    "feat_attn_abn_ret_ma21": (
+        "MEAN(ABS(c / (REF(c, 5) + 1e-12) - 1) * turn, 21)"
+    ),
 }
 
 
