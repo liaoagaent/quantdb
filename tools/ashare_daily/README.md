@@ -11,7 +11,7 @@ tools/ashare_daily/
   build_daily.py                # P1 L1 日更流水线（index/复权/技术/情绪/估值/features/l1）
   build_l2_daily.py             # L1 + 原始 L2(.tck/.img) -> l1_l2_factors（329 列）
   build_l2_wind.py              # L1 + Wind CSV 原始 L2 -> l1_l2_factors（高精度影子/日更）
-  build_l2_elths.py             # 备选试验：elths 精确股数快照 + .tck 逐笔
+  build_l2_elths.py             # 快速增强：.img 行集 + elths 精确股数覆盖
   run_daily.py                  # 端到端日更入口（采集可选 + L1 + L2 + provenance/manifest）
   validate_daily.py             # 与官方重叠日逐列影子对比（JSON + Markdown）
   check_daily.py                # 监控/健康检查（分区存在、行数、NaN、原始覆盖）
@@ -88,5 +88,5 @@ python tools/ashare_daily/cleanup_staging.py --keep-days 7
 
 - P1：L1 日更工厂已落地并生成 20261221 全市场分区（119 列 `l1_factors` 等 8 个数据集）。
 - P2：Rust L2 采集器已完成全市场单日实测；staging 清理、校验、监控脚本齐备。
-- P3：211 列 L2 因子引擎已实现；公式来源已定位到归档 `scripts/l2_alpha300_factors.zip`（12 个模块）并接入 `l2_ref/`，与官方 20261218 全市场逐列对照（详见进展文档）。
+- P3：211 列 L2 因子引擎已实现；公式来源已定位到归档 `scripts/l2_alpha300_factors.zip`（12 个模块）并接入 `l2_ref/`，与官方 20261218 全市场逐列对照（详见进展文档）；`.img` 快速路径已补齐官方午休/盘后行集并修正 SZ `U` 委托类型，`build_l2_elths.py` 支持 .img 行集 + elths 精确股数覆盖。
 - P4：影子对比、provenance/manifest、健康检查与切换 runbook 已提供，待连续影子运行后选定 T0。

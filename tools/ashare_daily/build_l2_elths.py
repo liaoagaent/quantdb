@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Trial: build l1_l2_factors (329 cols) using elths 3s 10-level depth10 snapshots.
+"""Fast L2 path: .img day row set + elths history_depth10 exact-share book overlay.
 
-The deal/order stream still comes from the Rust-collected `.tck` (same as official
-aligned trade/order columns); snapshots come from `elths.l2.history_depth10`
-(exact share volumes, 3-second 10-level quotes).  Falls back to `.img` snapshots
-only for symbols where elths returns no data.
+Deal/order stream and base 3s .img snapshots come from the Rust-collected
+`.tck/.img`; elths provides exact-share 10-level book quantities overlaid on
+matching timestamps (fixes TDX .img lot rounding while keeping .img's richer
+closing-auction depth coverage).  Official midday/15:01:30 row-set rules are
+then applied.  Falls back to .img-only or elths-only if one source is missing.
 
 Example:
   python tools/ashare_daily/build_l2_elths.py --date 20261218 --workers 8 \
@@ -38,30 +39,20 @@ def _parse_hms(s: str) -> float:
     return int(h) * 3600 + int(m) * 60 + float(sec)
 
 
-def _build_elths_frames(tck: pd.DataFrame, img: pd.DataFrame, rows: list, symbol: str):
-    """Return (snap, deal, order) with elths exact-share snapshots + tck deal/order."""
-    if str(TOOL_DIR) not in sys.path:
-        sys.path.insert(0, str(TOOL_DIR))
-    from ashare_daily import l2
-
-    _img_snap, deal, order = l2._build_frames(tck, img, symbol)
-    # Reference price / pre_close / cumulative volume from .img, mapped by timestamp.
-    im = pd.DataFrame({
-        "seconds": l2._time_sec(img["time_ms"].to_numpy()),
-        "price_img": img["last"].to_numpy(dtype=float),
-        "pre_close": img["pre_close"].to_numpy(dtype=float),
-        "cum_volume": img["total_volume_shares"].to_numpy(dtype=float),
-    })
-    im = im.sort_values("seconds", kind="mergesort").drop_duplicates("seconds", keep="last")
-
+def _elths_rows_frame(rows: list) -> pd.DataFrame:
+    """Convert elths history_depth10 rows to a Wind-like 10-level snapshot frame."""
     def _time_of(r):
         return r["time"] if isinstance(r, dict) else r.time
+
     def _price_of(r):
         return r["price"] if isinstance(r, dict) else r.price
+
     def _bids_of(r):
         return r["bids"] if isinstance(r, dict) else r.book.bids
+
     def _asks_of(r):
         return r["asks"] if isinstance(r, dict) else r.book.asks
+
     n = len(rows)
     t = np.array([_parse_hms(_time_of(r)) for r in rows], dtype=float)
     bp = np.zeros((n, 10), dtype=float)
@@ -82,21 +73,109 @@ def _build_elths_frames(tck: pd.DataFrame, img: pd.DataFrame, rows: list, symbol
         df[f"ask_price{j + 1}"] = ap[:, j]
         df[f"bid_vol{j + 1}"] = bv[:, j]
         df[f"ask_vol{j + 1}"] = av[:, j]
-    df = df[(df["bid_price1"] > 0) & (df["ask_price1"] > 0)].copy()
-    df = df.sort_values("seconds", kind="mergesort").drop_duplicates("seconds", keep="last")
-    # snapshot session range 09:15-15:00 (same as .img adapter)
-    df = df[(df["seconds"] >= 33300.0) & (df["seconds"] <= 54000.0)]
-    if df.empty:
-        fallback_snap, _, _ = l2._build_frames(tck, img, symbol)
-        return fallback_snap, deal, order
-    df = pd.merge_asof(
-        df.sort_values("seconds"), im.sort_values("seconds"), on="seconds", direction="backward"
+    return df.sort_values("seconds", kind="mergesort").drop_duplicates("seconds", keep="last").reset_index(drop=True)
+
+
+def _img_rows_frame(img: pd.DataFrame, l2_mod) -> pd.DataFrame:
+    """Build the raw .img snapshot frame (before official row-set enrichment)."""
+    snap = pd.DataFrame({
+        "seconds": l2_mod._time_sec(img["time_ms"].to_numpy()),
+        "price_img": img["last"].to_numpy(dtype=float),
+        "pre_close": img["pre_close"].to_numpy(dtype=float),
+        "open": img["open"].to_numpy(dtype=float),
+        "high": img["high"].to_numpy(dtype=float),
+        "low": img["low"].to_numpy(dtype=float),
+        "cum_volume": img["total_volume_shares"].to_numpy(dtype=float),
+    })
+    for i in range(1, 11):
+        snap[f"ask_price{i}"] = img[f"ask_px_{i}"].to_numpy(dtype=float)
+        snap[f"bid_price{i}"] = img[f"bid_px_{i}"].to_numpy(dtype=float)
+        snap[f"ask_vol{i}"] = img[f"ask_vol_{i}"].to_numpy(dtype=float) * 100.0
+        snap[f"bid_vol{i}"] = img[f"bid_vol_{i}"].to_numpy(dtype=float) * 100.0
+    return snap.sort_values("seconds", kind="mergesort").drop_duplicates("seconds", keep="last").reset_index(drop=True)
+
+
+def _overlay_elths_on_img(img: pd.DataFrame, rows: list, symbol: str, l2_mod) -> pd.DataFrame:
+    """Fast hybrid: keep .img row set (closest to official timestamps) and overlay
+    exact-share elths book levels on matching timestamps.
+
+    elths carries fractional shares which TDX .img rounds to lots; .img in turn
+    has better coverage in closing call-auction deep levels.  Overlay combines
+    both and then applies the official midday/after-hours row-set rules.
+    """
+    im = _img_rows_frame(img, l2_mod)
+    el = _elths_rows_frame(rows)
+    if im.empty:
+        return pd.DataFrame()
+    elj = im[["seconds"]].join(el.set_index("seconds"), on="seconds")
+    has_el = elj["elt_price"].notna().to_numpy()
+    for side in ("bid", "ask"):
+        for j in range(1, 11):
+            pcol = f"{side}_price{j}"
+            vcol = f"{side}_vol{j}"
+            mask = has_el & (elj[pcol].to_numpy() > 0)
+            im[pcol] = np.where(mask, elj[pcol].to_numpy(), im[pcol].to_numpy())
+            im[vcol] = np.where(mask, elj[vcol].to_numpy(), im[vcol].to_numpy())
+    im["price"] = np.where(
+        has_el & (elj["elt_price"].to_numpy() > 0),
+        elj["elt_price"].to_numpy(),
+        im["price_img"].to_numpy(),
     )
-    df["price"] = df["price_img"].fillna(0.0)
+    df = l2_mod.prepare_snapshot_frame(im, symbol)
+    df = df[(df["seconds"] >= 33300.0) & (df["bid_price1"] > 0)].copy()
+    if df.empty:
+        return df
     df["pre_close"] = df["pre_close"].ffill().fillna(float(img["pre_close"].iloc[0]) if len(img) else 0.0)
-    df["cum_volume"] = df["cum_volume"].fillna(0.0)
+    df["cum_volume"] = df["cum_volume"].ffill().fillna(0.0)
     df["volume"] = df["cum_volume"].diff().fillna(df["cum_volume"].iloc[0] if len(df) else 0.0).clip(lower=0.0)
-    return df.reset_index(drop=True), deal, order
+    return df.reset_index(drop=True)
+
+
+def _elths_only_snapshot(rows: list, img: pd.DataFrame, symbol: str, l2_mod) -> pd.DataFrame:
+    """Fallback when .img is unavailable: elths snapshot + official row-set enrichment."""
+    df = _elths_rows_frame(rows)
+    if df.empty:
+        return df
+    df = l2_mod.prepare_snapshot_frame(df, symbol)
+    df = df[(df["seconds"] >= 33300.0) & (df["bid_price1"] > 0)].copy()
+    df["price"] = pd.to_numeric(df.get("elt_price"), errors="coerce").fillna(0.0)
+    im = pd.DataFrame({
+        "seconds": l2_mod._time_sec(img["time_ms"].to_numpy()) if len(img) else np.array([], dtype=float),
+        "price_img": img["last"].to_numpy(dtype=float) if len(img) else np.array([], dtype=float),
+        "pre_close": img["pre_close"].to_numpy(dtype=float) if len(img) else np.array([], dtype=float),
+        "cum_volume": img["total_volume_shares"].to_numpy(dtype=float) if len(img) else np.array([], dtype=float),
+    }).sort_values("seconds", kind="mergesort")
+    if len(im):
+        im = im.drop_duplicates("seconds", keep="last")
+        df = pd.merge_asof(
+            df.sort_values("seconds"), im, on="seconds", direction="backward"
+        )
+        df["pre_close"] = df["pre_close"].ffill().fillna(float(img["pre_close"].iloc[0]) if len(img) else 0.0)
+        df["cum_volume"] = df["cum_volume"].fillna(0.0)
+        df["volume"] = df["cum_volume"].diff().fillna(df["cum_volume"].iloc[0] if len(df) else 0.0).clip(lower=0.0)
+    else:
+        df["pre_close"] = 0.0
+        df["cum_volume"] = 0.0
+        df["volume"] = 0.0
+    return df.reset_index(drop=True)
+
+
+def _build_elths_frames(tck: pd.DataFrame, img: pd.DataFrame, rows: list, symbol: str):
+    """Return (snap, deal, order): .img deal/order + hybrid elths/.img snapshots."""
+    if str(TOOL_DIR) not in sys.path:
+        sys.path.insert(0, str(TOOL_DIR))
+    from ashare_daily import l2
+
+    _, deal, order = l2._build_frames(tck, img, symbol)
+    if not rows:
+        snap, _, _ = l2._build_frames(tck, img, symbol)
+        return snap, deal, order
+    snap = _overlay_elths_on_img(img, rows, symbol, l2)
+    if snap.empty:
+        snap = _elths_only_snapshot(rows, img, symbol, l2)
+    if snap.empty:
+        snap, _, _ = l2._build_frames(tck, img, symbol)
+    return snap, deal, order
 
 
 def _worker(task):

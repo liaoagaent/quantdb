@@ -63,6 +63,45 @@ def _safe_float(v) -> float:
     return x if math.isfinite(x) else np.nan
 
 
+def prepare_snapshot_frame(snap: pd.DataFrame, symbol: str | None = None) -> pd.DataFrame:
+    """Reconstruct the official midday/after-hours snapshot row set.
+
+    Works on both .img and elths snapshot frames: truncate at 15:01:30, replace
+    any raw lunch rows with the official carry-forward grid (SH 30s x180 from
+    11:30:00..12:59:30, SZ 60s x89 from 11:31:00..12:59:00).  The final
+    bid_price1>0 filter is applied by the caller after this step.
+    """
+    if snap.empty:
+        return snap
+    out = snap[snap["seconds"] <= 54090.0].copy()
+    out = out.sort_values("seconds", kind="mergesort").reset_index(drop=True)
+    secs = out["seconds"].astype(float)
+    am = out[secs < 43200.0]
+    if am.empty:
+        return out
+    last = am.iloc[-1]
+    last_sec = float(last["seconds"])
+    pm = out[secs > 43200.0]
+    if not pm.empty:
+        first_pm = float(pm["seconds"].min())
+        out = out[~((out["seconds"].astype(float) > last_sec) & (out["seconds"].astype(float) < first_pm))]
+    sym = str(symbol or "").upper()
+    if sym.endswith(".SH"):
+        marks = list(range(41400, 46771, 30))
+    elif sym.endswith(".SZ"):
+        marks = list(range(41460, 46741, 60))
+    else:
+        marks = []
+    if marks:
+        add = pd.DataFrame([last.to_dict()] * len(marks))
+        add["seconds"] = [float(m) for m in marks]
+        add["volume"] = 0.0
+        if "amount" in out.columns:
+            add["amount"] = 0.0
+        out = pd.concat([out, add], ignore_index=True)
+    return out.sort_values("seconds", kind="mergesort").reset_index(drop=True)
+
+
 def _build_frames(tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = None):
     rec = tck["rec_type"].to_numpy()
     ex = tck["exec_type_or_side"].to_numpy()
@@ -89,8 +128,9 @@ def _build_frames(tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = Non
         # our .img order-book volumes are in lots; Wind-compatible units are shares
         snap[f"ask_vol{i}"] = img[f"ask_vol_{i}"].to_numpy(dtype=float) * 100.0
         snap[f"bid_vol{i}"] = img[f"bid_vol_{i}"].to_numpy(dtype=float) * 100.0
-    snap = snap[(snap["bid_price1"] > 0) & (snap["ask_price1"] > 0)].copy()
     snap = snap.drop_duplicates("seconds", keep="last")
+    snap = prepare_snapshot_frame(snap, symbol)
+    snap = snap[snap["bid_price1"] > 0].copy()
     if len(snap):
         cum = snap["cum_volume"].to_numpy(dtype=float)
         inc = np.diff(cum, prepend=0.0)
@@ -117,18 +157,23 @@ def _build_frames(tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = Non
     else:
         is_sz = bool(np.any((rec == 0) & (ot != 48)))
     if is_sz:
-        new_mask = (rec == 0) & (ot != 49)
+        # SZ .tck order_type codes mirror Wind: 50('2')=new, 49('1')=cancel,
+        # 85('U')=other order type (kept as U, excluded from A/D masks but
+        # counted in total/diversity just like official flow_order_type_diversity).
+        new_mask = (rec == 0) & (ot == 50)
         cancel_mask = (rec == 0) & (ot == 49)
+        u_mask = (rec == 0) & (ot == 85)
     else:
         new_mask = (rec == 0) & np.isin(ex, [66, 83])
         cancel_mask = (rec == 1) & (ex == 67)
-    om = new_mask | cancel_mask
+        u_mask = np.zeros(len(rec), dtype=bool)
+    om = new_mask | cancel_mask | u_mask
     side_code = np.where(cancel_mask & (~is_sz), ot, ex)
     order = pd.DataFrame({
         "seconds": ts[om],
         "price": price[om],
         "volume": vol[om],
-        "order_type": np.where(new_mask[om], "A", "D"),
+        "order_type": np.where(new_mask[om], "A", np.where(cancel_mask[om], "D", "U")),
         "order_code": np.where(side_code[om] == 66, "B", "S"),
     })
     return snap, deal, order
