@@ -1,0 +1,366 @@
+{
+  "version": 1,
+  "description": "EastMoney F10 statements -> QuantDB legacy financial schema",
+  "f10_statements": {
+    "balance": {
+      "columns": {
+        "cash_equivalents": {
+          "em_col": "MONETARYFUNDS",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 25115.27001953125
+        },
+        "advance_payment": {
+          "em_col": "PREPAYMENT",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 864.0
+        },
+        "other_receivable": {
+          "em_col": "TOTAL_OTHER_RECE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 1866.9500122070312
+        },
+        "inventories": {
+          "em_col": "INVENTORY",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 11298.590026855469
+        },
+        "other_current_assets": {
+          "em_col": "OTHER_CURRENT_ASSET",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 1087.5
+        },
+        "total_current_assets": {
+          "em_col": "TOTAL_CURRENT_ASSETS",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 32205.18994140625
+        },
+        "fix_assets": {
+          "em_col": "FIXED_ASSET",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 10376.0
+        },
+        "intang_assets": {
+          "em_col": "INTANGIBLE_ASSET",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 2008.0
+        },
+        "deferred_tax_assets": {
+          "em_col": "DEFER_TAX_ASSET",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 3584.0
+        },
+        "total_non_current_assets": {
+          "em_col": "TOTAL_NONCURRENT_ASSETS",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 16008.0
+        },
+        "tot_assets": {
+          "em_col": "TOTAL_ASSETS",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 504640.0
+        },
+        "taxes_surcharges_payable": {
+          "em_col": "TAX_PAYABLE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 832.0
+        },
+        "other_payable": {
+          "em_col": "TOTAL_OTHER_PAYABLE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 3692.5
+        },
+        "non_current_liability_in_one_year": {
+          "em_col": "NONCURRENT_LIAB_1YEAR",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 7111.480010986328
+        },
+        "total_current_liability": {
+          "em_col": "TOTAL_CURRENT_LIAB",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 21682.27001953125
+        },
+        "non_current_liabilities": {
+          "em_col": "TOTAL_NONCURRENT_LIAB",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 8168.420013427734
+        },
+        "tot_liab": {
+          "em_col": "TOTAL_LIABILITIES",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 387776.0
+        },
+        "cap_stk": {
+          "em_col": "SHARE_CAPITAL",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 479.0
+        },
+        "cap_rsrv": {
+          "em_col": "CAPITAL_RESERVE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 3408.0
+        },
+        "undistributed_profit": {
+          "em_col": "UNASSIGN_RPOFIT",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 24128.0
+        },
+        "tot_shrhldr_eqy_excl_min_int": {
+          "em_col": "TOTAL_PARENT_EQUITY",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 56448.0
+        },
+        "total_equity": {
+          "em_col": "TOTAL_EQUITY",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 39808.0
+        },
+        "tot_liab_shrhldr_eqy": {
+          "em_col": "TOTAL_ASSETS",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 504640.0
+        },
+        "other_non_current_assets": {
+          "em_col": "OTHER_NONCURRENT_ASSET",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 2528.0
+        },
+        "employee_payable": {
+          "em_col": "STAFF_SALARY_PAYABLE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 1984.0
+        },
+        "other_current_liabilities": {
+          "em_col": "OTHER_CURRENT_LIAB",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 2272.0
+        },
+        "notes_and_accounts_payable": {
+          "em_col": "NOTE_ACCOUNTS_PAYABLE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 16192.0
+        },
+        "bills_and_accounts_receivable": {
+          "em_col": "NOTE_ACCOUNTS_RECE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 3744.0
+        }
+      }
+    },
+    "income": {
+      "columns": {
+        "revenue": {
+          "em_col": "OPERATE_INCOME",
+          "mode": "sq",
+          "match": 1.0,
+          "maxdiff": 7984.0
+        },
+        "oper_profit": {
+          "em_col": "OPERATE_PROFIT",
+          "mode": "sq",
+          "match": 1.0,
+          "maxdiff": 3776.0
+        },
+        "net_profit_excl_min_int_inc": {
+          "em_col": "PARENT_NETPROFIT",
+          "mode": "sq",
+          "match": 1.0,
+          "maxdiff": 1472.0
+        },
+        "tot_compreh_inc": {
+          "em_col": "TOTAL_COMPRE_INCOME",
+          "mode": "raw",
+          "match": 0.9714,
+          "maxdiff": 1000000.0
+        },
+        "deducted_net_profit": {
+          "em_col": "DEDUCT_PARENT_NETPROFIT",
+          "mode": "sq",
+          "match": 1.0,
+          "maxdiff": 1840.0
+        },
+        "s_fa_eps_basic_q": {
+          "em_col": "BASIC_EPS",
+          "mode": "sq",
+          "match": 1.0,
+          "maxdiff": 0.002000000000000113
+        },
+        "revenue_q": {
+          "em_col": "TOTAL_OPERATE_INCOME",
+          "mode": "sq",
+          "match": 1.0,
+          "maxdiff": 9000.0
+        }
+      }
+    },
+    "cashflow": {
+      "columns": {
+        "goods_sale_and_service_render_cash": {
+          "em_col": "SALES_SERVICES",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 10624.0
+        },
+        "stot_cash_inflows_oper_act": {
+          "em_col": "TOTAL_OPERATE_INFLOW",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 30784.0
+        },
+        "goods_and_services_cash_paid": {
+          "em_col": "BUY_SERVICES",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 8152.0
+        },
+        "cash_pay_beh_empl": {
+          "em_col": "PAY_STAFF_CASH",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 3776.0
+        },
+        "pay_all_typ_tax": {
+          "em_col": "PAY_ALL_TAX",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 1705.379997253418
+        },
+        "stot_cash_outflows_oper_act": {
+          "em_col": "TOTAL_OPERATE_OUTFLOW",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 21216.0
+        },
+        "net_cash_flows_oper_act": {
+          "em_col": "NETCASH_OPERATE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 17920.0
+        },
+        "cash_recp_disp_withdrwl_invest": {
+          "em_col": "WITHDRAW_INVEST",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 116416.0
+        },
+        "cash_recp_return_invest": {
+          "em_col": "RECEIVE_INVEST_INCOME",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 3008.0
+        },
+        "stot_cash_inflows_inv_act": {
+          "em_col": "TOTAL_INVEST_INFLOW",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 81856.0
+        },
+        "cash_pay_acq_const_fiolta": {
+          "em_col": "CONSTRUCT_LONG_ASSET",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 3888.0
+        },
+        "cash_paid_for_investments": {
+          "em_col": "INVEST_PAY_CASH",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 54208.0
+        },
+        "stot_cash_outflows_inv_act": {
+          "em_col": "TOTAL_INVEST_OUTFLOW",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 87936.0
+        },
+        "net_cash_flows_inv_act": {
+          "em_col": "NETCASH_INVEST",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 7936.0
+        },
+        "stot_cash_outflows_fnc_act": {
+          "em_col": "TOTAL_FINANCE_OUTFLOW",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 17856.0
+        },
+        "net_cash_flows_fnc_act": {
+          "em_col": "NETCASH_FINANCE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 12224.0
+        },
+        "eff_fx_flu_cash": {
+          "em_col": "RATE_CHANGE_EFFECT",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 216.0
+        },
+        "net_incr_cash_cash_equ": {
+          "em_col": "CCE_ADD",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 7433.519989013672
+        },
+        "cash_cash_equ_beg_period": {
+          "em_col": "BEGIN_CCE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 12480.0
+        },
+        "cash_cash_equ_end_period": {
+          "em_col": "END_CCE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 30272.0
+        },
+        "cash_recp_disp_fixed_assets": {
+          "em_col": "DISPOSAL_LONG_ASSET",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 192.0
+        },
+        "net_cash_flows_oper_act_2": {
+          "em_col": "NETCASH_OPERATENOTE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 1480.0
+        },
+        "net_incr_cash_cash_equiv_adj": {
+          "em_col": "CCE_ADDNOTE",
+          "mode": "raw",
+          "match": 1.0,
+          "maxdiff": 888.0
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,374 @@
+{
+  "version": 1,
+  "description": "QuantDB legacy financial datasets <- local Tushare Pro parquet",
+  "datasets": {
+    "balance": {
+      "columns": {
+        "cash_equivalents": {
+          "ts_col": "money_cap",
+          "match": 0.9967
+        },
+        "account_receivable": {
+          "ts_col": "accounts_receiv",
+          "match": 0.9849
+        },
+        "advance_payment": {
+          "ts_col": "prepayment",
+          "match": 0.9866
+        },
+        "other_receivable": {
+          "ts_col": "oth_rcv_total",
+          "match": 0.9866
+        },
+        "inventories": {
+          "ts_col": "inventories",
+          "match": 0.9766
+        },
+        "other_current_assets": {
+          "ts_col": "oth_cur_assets",
+          "match": 0.9816
+        },
+        "total_current_assets": {
+          "ts_col": "total_cur_assets",
+          "match": 0.9866
+        },
+        "fix_assets": {
+          "ts_col": "fix_assets_total",
+          "match": 1.0
+        },
+        "intang_assets": {
+          "ts_col": "intan_assets",
+          "match": 0.9967
+        },
+        "deferred_tax_assets": {
+          "ts_col": "defer_tax_assets",
+          "match": 0.9649
+        },
+        "total_non_current_assets": {
+          "ts_col": "total_nca",
+          "match": 0.9866
+        },
+        "tot_assets": {
+          "ts_col": "total_assets",
+          "match": 1.0
+        },
+        "accounts_payable": {
+          "ts_col": "acct_payable",
+          "match": 0.9866
+        },
+        "taxes_surcharges_payable": {
+          "ts_col": "taxes_payable",
+          "match": 1.0
+        },
+        "other_payable": {
+          "ts_col": "oth_pay_total",
+          "match": 0.9866
+        },
+        "total_current_liability": {
+          "ts_col": "total_cur_liab",
+          "match": 0.9866
+        },
+        "non_current_liabilities": {
+          "ts_col": "total_ncl",
+          "match": 0.9849
+        },
+        "tot_liab": {
+          "ts_col": "total_liab",
+          "match": 1.0
+        },
+        "cap_stk": {
+          "ts_col": "total_share",
+          "match": 0.9883
+        },
+        "cap_rsrv": {
+          "ts_col": "cap_rese",
+          "match": 0.9983
+        },
+        "surplus_rsrv": {
+          "ts_col": "surplus_rese",
+          "match": 0.9682
+        },
+        "undistributed_profit": {
+          "ts_col": "undistr_porfit",
+          "match": 1.0
+        },
+        "tot_shrhldr_eqy_excl_min_int": {
+          "ts_col": "total_hldr_eqy_exc_min_int",
+          "match": 1.0
+        },
+        "total_equity": {
+          "ts_col": "total_hldr_eqy_inc_min_int",
+          "match": 1.0
+        },
+        "tot_liab_shrhldr_eqy": {
+          "ts_col": "total_liab_hldr_eqy",
+          "match": 1.0
+        },
+        "employee_payable": {
+          "ts_col": "payroll_payable",
+          "match": 0.9983
+        },
+        "notes_and_accounts_payable": {
+          "ts_col": "accounts_pay",
+          "match": 0.9866
+        },
+        "bills_and_accounts_receivable": {
+          "ts_col": "accounts_receiv_bill",
+          "match": 0.9849
+        }
+      }
+    },
+    "income": {
+      "columns": {
+        "research_expenses": {
+          "ts_col": "rd_exp",
+          "match": 0.9532,
+          "maxdiff": 387.25,
+          "alts": []
+        },
+        "tot_compreh_inc": {
+          "ts_col": "t_compr_income",
+          "match": 1.0,
+          "maxdiff": 512.0,
+          "alts": []
+        },
+        "continuing_operations_net_profit": {
+          "ts_col": "n_income",
+          "match": 0.9866,
+          "maxdiff": 294834641.35,
+          "alts": []
+        },
+        "revenue": {
+          "ts_col": "revenue",
+          "match": 1.0
+        },
+        "oper_profit": {
+          "ts_col": "operate_profit",
+          "match": 1.0
+        },
+        "net_profit_excl_min_int_inc": {
+          "ts_col": "n_income_attr_p",
+          "match": 1.0
+        },
+        "s_fa_eps_basic_q": {
+          "ts_col": "basic_eps",
+          "match": 1.0
+        },
+        "revenue_q": {
+          "ts_col": "total_revenue",
+          "match": 1.0
+        }
+      },
+      "single_quarter_cols": [
+        "revenue",
+        "operate_profit",
+        "n_income_attr_p",
+        "basic_eps",
+        "total_revenue"
+      ]
+    },
+    "cashflow": {
+      "columns": {
+        "goods_sale_and_service_render_cash": {
+          "ts_col": "c_fr_sale_sg",
+          "match": 0.9883
+        },
+        "other_cash_recp_ral_oper_act": {
+          "ts_col": "c_fr_oth_operate_a",
+          "match": 0.9916
+        },
+        "stot_cash_inflows_oper_act": {
+          "ts_col": "c_inf_fr_operate_a",
+          "match": 1.0
+        },
+        "goods_and_services_cash_paid": {
+          "ts_col": "c_paid_goods_s",
+          "match": 0.9866
+        },
+        "cash_pay_beh_empl": {
+          "ts_col": "c_paid_to_for_empl",
+          "match": 1.0
+        },
+        "pay_all_typ_tax": {
+          "ts_col": "c_paid_for_taxes",
+          "match": 1.0
+        },
+        "other_cash_pay_ral_oper_act": {
+          "ts_col": "oth_cash_pay_oper_act",
+          "match": 0.99
+        },
+        "stot_cash_outflows_oper_act": {
+          "ts_col": "st_cash_out_act",
+          "match": 1.0
+        },
+        "net_cash_flows_oper_act": {
+          "ts_col": "n_cashflow_act",
+          "match": 1.0
+        },
+        "stot_cash_inflows_inv_act": {
+          "ts_col": "stot_inflows_inv_act",
+          "match": 0.9716
+        },
+        "cash_pay_acq_const_fiolta": {
+          "ts_col": "c_pay_acq_const_fiolta",
+          "match": 0.9983
+        },
+        "stot_cash_outflows_inv_act": {
+          "ts_col": "stot_out_inv_act",
+          "match": 0.9983
+        },
+        "net_cash_flows_inv_act": {
+          "ts_col": "n_cashflow_inv_act",
+          "match": 0.9983
+        },
+        "cash_pay_dist_dpcp_int_exp": {
+          "ts_col": "c_pay_dist_dpcp_int_exp",
+          "match": 0.9632
+        },
+        "stot_cash_outflows_fnc_act": {
+          "ts_col": "stot_cashout_fnc_act",
+          "match": 0.9933
+        },
+        "net_cash_flows_fnc_act": {
+          "ts_col": "n_cash_flows_fnc_act",
+          "match": 0.9967
+        },
+        "net_incr_cash_cash_equ": {
+          "ts_col": "n_incr_cash_cash_equ",
+          "match": 1.0
+        },
+        "cash_cash_equ_beg_period": {
+          "ts_col": "c_cash_equ_beg_period",
+          "match": 1.0
+        },
+        "cash_cash_equ_end_period": {
+          "ts_col": "c_cash_equ_end_period",
+          "match": 1.0
+        }
+      }
+    },
+    "pershare_index": {
+      "columns": {
+        "s_fa_ocfps": {
+          "ts_col": "ocfps",
+          "match": 0.995
+        },
+        "s_fa_bps": {
+          "ts_col": "bps",
+          "match": 0.9883
+        },
+        "s_fa_eps_basic": {
+          "ts_col": "eps",
+          "match": 1.0
+        },
+        "s_fa_undistributedps": {
+          "ts_col": "undist_profit_ps",
+          "match": 0.9916
+        },
+        "s_fa_surpluscapitalps": {
+          "ts_col": "capital_rese_ps",
+          "match": 0.9883
+        },
+        "inc_revenue_rate": {
+          "ts_col": "tr_yoy",
+          "match": 1.0
+        },
+        "inc_net_profit_rate": {
+          "ts_col": "netprofit_yoy",
+          "match": 1.0
+        },
+        "gear_ratio": {
+          "ts_col": "debt_to_assets",
+          "match": 1.0
+        },
+        "s_fa_cfps": {
+          "ts_col": "ocfps",
+          "match": 0.995
+        },
+        "s_fa_weighted_roe": {
+          "ts_col": "roe_waa",
+          "match": 0.9816
+        },
+        "inc_oper_profit_rate": {
+          "ts_col": "op_yoy",
+          "match": 1.0
+        },
+        "operating_profit_margin": {
+          "ts_col": "op_of_gr",
+          "match": 0.9883
+        },
+        "cost_rate_operating": {
+          "ts_col": "cogs_of_sales",
+          "match": 0.9866
+        },
+        "net_profit_margin": {
+          "ts_col": "netprofit_margin",
+          "match": 1.0
+        },
+        "roa": {
+          "ts_col": "roa_dp",
+          "match": 1.0
+        },
+        "gross_margin": {
+          "ts_col": "grossprofit_margin",
+          "match": 0.9866
+        },
+        "financial_expense_ratio": {
+          "ts_col": "finaexp_of_gr",
+          "match": 0.9799
+        },
+        "deducted_net_profit_2": {
+          "ts_col": "profit_dedt",
+          "match": 1.0
+        },
+        "s_fa_net_cfps": {
+          "ts_col": "cfps",
+          "match": 0.9866
+        },
+        "inc_equity_rate": {
+          "ts_col": "eqt_yoy",
+          "match": 1.0
+        },
+        "inc_total_asset_rate": {
+          "ts_col": "assets_yoy",
+          "match": 1.0
+        },
+        "current_ratio": {
+          "ts_col": "current_ratio",
+          "match": 0.9866
+        },
+        "quick_ratio": {
+          "ts_col": "quick_ratio",
+          "match": 0.9866
+        },
+        "equity_multiplier": {
+          "ts_col": "assets_to_eqt",
+          "match": 0.99
+        },
+        "receivables_turnover": {
+          "ts_col": "ar_turn",
+          "match": 0.9849
+        },
+        "total_asset_turnover": {
+          "ts_col": "assets_turn",
+          "match": 0.9967
+        },
+        "fixed_asset_turnover": {
+          "ts_col": "fa_turn",
+          "match": 0.9883
+        },
+        "current_asset_turnover": {
+          "ts_col": "ca_turn",
+          "match": 0.9816
+        },
+        "current_asset_ratio": {
+          "ts_col": "ca_to_assets",
+          "match": 0.9866
+        }
+      }
+    },
+    "per_share": {
+      "columns": {}
+    }
+  }
+}

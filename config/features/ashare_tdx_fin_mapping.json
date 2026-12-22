@@ -1,0 +1,1405 @@
+{
+  "version": 1,
+  "description": "QuantDB legacy financial dataset <- TDX professional financial gpcw Fn fields",
+  "field_index_base": 0,
+  "field_name_template": "Fn{index_plus_1}",
+  "datasets": {
+    "balance": {
+      "columns": {
+        "cash_equivalents": {
+          "field": 7,
+          "fn": 8,
+          "scale": 1.0
+        },
+        "account_receivable": {
+          "field": 10,
+          "fn": 11,
+          "scale": 1.0
+        },
+        "bill_receivable": {
+          "field": 9,
+          "fn": 10,
+          "scale": 1.0
+        },
+        "advance_payment": {
+          "field": 11,
+          "fn": 12,
+          "scale": 1.0
+        },
+        "int_rcv": {
+          "field": 14,
+          "fn": 15,
+          "scale": 1.0
+        },
+        "other_receivable": {
+          "field": 12,
+          "fn": 13,
+          "scale": 1.0
+        },
+        "inventories": {
+          "field": 16,
+          "fn": 17,
+          "scale": 1.0
+        },
+        "other_current_assets": {
+          "field": 19,
+          "fn": 20,
+          "scale": 1.0
+        },
+        "total_current_assets": {
+          "field": 20,
+          "fn": 21,
+          "scale": 1.0
+        },
+        "fix_assets": {
+          "field": 26,
+          "fn": 27,
+          "scale": 1.0
+        },
+        "constru_in_process": {
+          "field": 27,
+          "fn": 28,
+          "scale": 1.0
+        },
+        "intang_assets": {
+          "field": 32,
+          "fn": 33,
+          "scale": 1.0
+        },
+        "goodwill": {
+          "field": 34,
+          "fn": 35,
+          "scale": 1.0
+        },
+        "long_deferred_expense": {
+          "field": 35,
+          "fn": 36,
+          "scale": 1.0
+        },
+        "deferred_tax_assets": {
+          "field": 36,
+          "fn": 37,
+          "scale": 1.0
+        },
+        "total_non_current_assets": {
+          "field": 38,
+          "fn": 39,
+          "scale": 1.0
+        },
+        "tot_assets": {
+          "field": 72,
+          "fn": 73,
+          "scale": 1.0
+        },
+        "shortterm_loan": {
+          "field": 40,
+          "fn": 41,
+          "scale": 1.0
+        },
+        "notes_payable": {
+          "field": 42,
+          "fn": 43,
+          "scale": 1.0
+        },
+        "accounts_payable": {
+          "field": 43,
+          "fn": 44,
+          "scale": 1.0
+        },
+        "advance_peceipts": {
+          "field": 44,
+          "fn": 45,
+          "scale": 1.0
+        },
+        "taxes_surcharges_payable": {
+          "field": 46,
+          "fn": 47,
+          "scale": 1.0
+        },
+        "other_payable": {
+          "field": 49,
+          "fn": 50,
+          "scale": 1.0
+        },
+        "non_current_liability_in_one_year": {
+          "field": 51,
+          "fn": 52,
+          "scale": 1.0
+        },
+        "total_current_liability": {
+          "field": 53,
+          "fn": 54,
+          "scale": 1.0
+        },
+        "long_term_loans": {
+          "field": 54,
+          "fn": 55,
+          "scale": 1.0
+        },
+        "bonds_payable": {
+          "field": 55,
+          "fn": 56,
+          "scale": 1.0
+        },
+        "deferred_tax_liab": {
+          "field": 59,
+          "fn": 60,
+          "scale": 1.0
+        },
+        "non_current_liabilities": {
+          "field": 61,
+          "fn": 62,
+          "scale": 1.0
+        },
+        "tot_liab": {
+          "field": 62,
+          "fn": 63,
+          "scale": 1.0
+        },
+        "cap_stk": {
+          "field": 63,
+          "fn": 64,
+          "scale": 1.0
+        },
+        "cap_rsrv": {
+          "field": 64,
+          "fn": 65,
+          "scale": 1.0
+        },
+        "surplus_rsrv": {
+          "field": 65,
+          "fn": 66,
+          "scale": 1.0
+        },
+        "undistributed_profit": {
+          "field": 67,
+          "fn": 68,
+          "scale": 1.0
+        },
+        "tot_shrhldr_eqy_excl_min_int": {
+          "field": 270,
+          "fn": 271,
+          "scale": 1.0
+        },
+        "minority_int": {
+          "field": 68,
+          "fn": 69,
+          "scale": 1.0
+        },
+        "total_equity": {
+          "field": 71,
+          "fn": 72,
+          "scale": 1.0
+        },
+        "tot_liab_shrhldr_eqy": {
+          "field": 72,
+          "fn": 73,
+          "scale": 1.0
+        },
+        "trading_financial_assets": {
+          "field": 8,
+          "fn": 9,
+          "scale": 1.0
+        },
+        "dividend_receivable": {
+          "field": 15,
+          "fn": 16,
+          "scale": 1.0
+        },
+        "non_current_assets_in_one_year": {
+          "field": 18,
+          "fn": 19,
+          "scale": 1.0
+        },
+        "available_for_sale_financial_assets": {
+          "field": 21,
+          "fn": 22,
+          "scale": 1.0
+        },
+        "held_to_maturity_investments": {
+          "field": 22,
+          "fn": 23,
+          "scale": 1.0
+        },
+        "long_term_receivables": {
+          "field": 23,
+          "fn": 24,
+          "scale": 1.0
+        },
+        "long_term_equity_investments": {
+          "field": 24,
+          "fn": 25,
+          "scale": 1.0
+        },
+        "investment_property": {
+          "field": 25,
+          "fn": 26,
+          "scale": 1.0
+        },
+        "engineering_materials": {
+          "field": 28,
+          "fn": 29,
+          "scale": 1.0
+        },
+        "fixed_assets_disposal": {
+          "field": 29,
+          "fn": 30,
+          "scale": 1.0
+        },
+        "productive_bio_assets": {
+          "field": 30,
+          "fn": 31,
+          "scale": 1.0
+        },
+        "oil_and_gas_assets": {
+          "field": 31,
+          "fn": 32,
+          "scale": 1.0
+        },
+        "development_expenditure": {
+          "field": 33,
+          "fn": 34,
+          "scale": 1.0
+        },
+        "other_non_current_assets": {
+          "field": 37,
+          "fn": 38,
+          "scale": 1.0
+        },
+        "trading_financial_liabilities": {
+          "field": 41,
+          "fn": 42,
+          "scale": 1.0
+        },
+        "employee_payable": {
+          "field": 45,
+          "fn": 46,
+          "scale": 1.0
+        },
+        "interest_payable": {
+          "field": 47,
+          "fn": 48,
+          "scale": 1.0
+        },
+        "dividend_payable": {
+          "field": 48,
+          "fn": 49,
+          "scale": 1.0
+        },
+        "other_current_liabilities": {
+          "field": 52,
+          "fn": 53,
+          "scale": 1.0
+        },
+        "long_term_payable": {
+          "field": 56,
+          "fn": 57,
+          "scale": 1.0
+        },
+        "special_payable": {
+          "field": 57,
+          "fn": 58,
+          "scale": 1.0
+        },
+        "estimated_liabilities": {
+          "field": 58,
+          "fn": 59,
+          "scale": 1.0
+        },
+        "other_non_current_liabilities": {
+          "field": 60,
+          "fn": 61,
+          "scale": 1.0
+        },
+        "treasury_stock": {
+          "field": 66,
+          "fn": 67,
+          "scale": 1.0
+        },
+        "notes_and_accounts_payable": {
+          "field": 294,
+          "fn": 295,
+          "scale": 1.0
+        },
+        "bills_and_accounts_receivable": {
+          "field": 295,
+          "fn": 296,
+          "scale": 1.0
+        },
+        "deferred_income": {
+          "field": 296,
+          "fn": 297,
+          "scale": 1.0
+        },
+        "other_comprehensive_income_bs": {
+          "field": 297,
+          "fn": 298,
+          "scale": 1.0
+        },
+        "other_equity_instruments": {
+          "field": 298,
+          "fn": 299,
+          "scale": 1.0
+        }
+      },
+      "zero_fill": [
+        "receivable_related_party",
+        "consumable_bio_assets",
+        "payable_related_party",
+        "foreign_currency_translation_diff",
+        "non_recurring_income_adjustment"
+      ],
+      "mapped_columns": 67,
+      "zero_fill_columns": 5
+    },
+    "income": {
+      "columns": {
+        "revenue": {
+          "field": 229,
+          "fn": 230,
+          "scale": 1.0
+        },
+        "research_expenses": {
+          "field": 303,
+          "fn": 304,
+          "scale": 1.0
+        },
+        "oper_profit": {
+          "field": 230,
+          "fn": 231,
+          "scale": 1.0
+        },
+        "net_profit_excl_min_int_inc": {
+          "field": 231,
+          "fn": 232,
+          "scale": 1.0
+        },
+        "other_compreh_inc": {
+          "field": 268,
+          "fn": 269,
+          "scale": 1.0
+        },
+        "tot_compreh_inc": {
+          "field": 269,
+          "fn": 270,
+          "scale": 1.0
+        },
+        "deducted_net_profit": {
+          "field": 232,
+          "fn": 233,
+          "scale": 1.0
+        },
+        "other_income": {
+          "field": 299,
+          "fn": 300,
+          "scale": 1.0
+        },
+        "asset_disposal_income": {
+          "field": 300,
+          "fn": 301,
+          "scale": 1.0
+        },
+        "continuing_operations_net_profit": {
+          "field": 301,
+          "fn": 302,
+          "scale": 1.0
+        },
+        "discontinued_operations_net_profit": {
+          "field": 302,
+          "fn": 303,
+          "scale": 1.0
+        },
+        "interest_expense": {
+          "field": 304,
+          "fn": 305,
+          "scale": 1.0
+        },
+        "interest_income": {
+          "field": 305,
+          "fn": 306,
+          "scale": 1.0
+        },
+        "s_fa_eps_basic_q": {
+          "field": 310,
+          "fn": 311,
+          "scale": 1.0
+        },
+        "revenue_q": {
+          "field": 311,
+          "fn": 312,
+          "scale": 10000.0
+        }
+      },
+      "zero_fill": [],
+      "mapped_columns": 15,
+      "zero_fill_columns": 0
+    },
+    "cashflow": {
+      "columns": {
+        "goods_sale_and_service_render_cash": {
+          "field": 97,
+          "fn": 98,
+          "scale": 1.0
+        },
+        "other_cash_recp_ral_oper_act": {
+          "field": 99,
+          "fn": 100,
+          "scale": 1.0
+        },
+        "stot_cash_inflows_oper_act": {
+          "field": 100,
+          "fn": 101,
+          "scale": 1.0
+        },
+        "goods_and_services_cash_paid": {
+          "field": 101,
+          "fn": 102,
+          "scale": 1.0
+        },
+        "cash_pay_beh_empl": {
+          "field": 102,
+          "fn": 103,
+          "scale": 1.0
+        },
+        "pay_all_typ_tax": {
+          "field": 103,
+          "fn": 104,
+          "scale": 1.0
+        },
+        "other_cash_pay_ral_oper_act": {
+          "field": 104,
+          "fn": 105,
+          "scale": 1.0
+        },
+        "stot_cash_outflows_oper_act": {
+          "field": 105,
+          "fn": 106,
+          "scale": 1.0
+        },
+        "net_cash_flows_oper_act": {
+          "field": 106,
+          "fn": 107,
+          "scale": 1.0
+        },
+        "cash_recp_disp_withdrwl_invest": {
+          "field": 107,
+          "fn": 108,
+          "scale": 1.0
+        },
+        "cash_recp_return_invest": {
+          "field": 108,
+          "fn": 109,
+          "scale": 1.0
+        },
+        "stot_cash_inflows_inv_act": {
+          "field": 112,
+          "fn": 113,
+          "scale": 1.0
+        },
+        "cash_pay_acq_const_fiolta": {
+          "field": 113,
+          "fn": 114,
+          "scale": 1.0
+        },
+        "cash_paid_for_investments": {
+          "field": 114,
+          "fn": 115,
+          "scale": 1.0
+        },
+        "stot_cash_outflows_inv_act": {
+          "field": 117,
+          "fn": 118,
+          "scale": 1.0
+        },
+        "net_cash_flows_inv_act": {
+          "field": 118,
+          "fn": 119,
+          "scale": 1.0
+        },
+        "cash_recp_cap_contrib": {
+          "field": 119,
+          "fn": 120,
+          "scale": 1.0
+        },
+        "cash_recp_borrow": {
+          "field": 120,
+          "fn": 121,
+          "scale": 1.0
+        },
+        "stot_cash_inflows_fnc_act": {
+          "field": 122,
+          "fn": 123,
+          "scale": 1.0
+        },
+        "cash_prepay_amt_borr": {
+          "field": 123,
+          "fn": 124,
+          "scale": 1.0
+        },
+        "cash_pay_dist_dpcp_int_exp": {
+          "field": 124,
+          "fn": 125,
+          "scale": 1.0
+        },
+        "stot_cash_outflows_fnc_act": {
+          "field": 126,
+          "fn": 127,
+          "scale": 1.0
+        },
+        "net_cash_flows_fnc_act": {
+          "field": 127,
+          "fn": 128,
+          "scale": 1.0
+        },
+        "eff_fx_flu_cash": {
+          "field": 128,
+          "fn": 129,
+          "scale": 1.0
+        },
+        "net_incr_cash_cash_equ": {
+          "field": 130,
+          "fn": 131,
+          "scale": 1.0
+        },
+        "cash_cash_equ_beg_period": {
+          "field": 131,
+          "fn": 132,
+          "scale": 1.0
+        },
+        "cash_cash_equ_end_period": {
+          "field": 132,
+          "fn": 133,
+          "scale": 1.0
+        },
+        "tax_refund_received": {
+          "field": 98,
+          "fn": 99,
+          "scale": 1.0
+        },
+        "cash_recp_disp_fixed_assets": {
+          "field": 109,
+          "fn": 110,
+          "scale": 1.0
+        },
+        "cash_recp_disp_subsidiary": {
+          "field": 110,
+          "fn": 111,
+          "scale": 1.0
+        },
+        "other_cash_recp_inv_act": {
+          "field": 111,
+          "fn": 112,
+          "scale": 1.0
+        },
+        "cash_pay_acq_subsidiary": {
+          "field": 115,
+          "fn": 116,
+          "scale": 1.0
+        },
+        "other_cash_pay_inv_act": {
+          "field": 116,
+          "fn": 117,
+          "scale": 1.0
+        },
+        "other_cash_recp_fnc_act": {
+          "field": 121,
+          "fn": 122,
+          "scale": 1.0
+        },
+        "other_cash_pay_fnc_act": {
+          "field": 125,
+          "fn": 126,
+          "scale": 1.0
+        },
+        "net_profit_adj": {
+          "field": 133,
+          "fn": 134,
+          "scale": 1.0
+        },
+        "asset_impairment_provision": {
+          "field": 134,
+          "fn": 135,
+          "scale": 1.0
+        },
+        "fixed_asset_depreciation": {
+          "field": 135,
+          "fn": 136,
+          "scale": 1.0
+        },
+        "intangible_asset_amortization": {
+          "field": 136,
+          "fn": 137,
+          "scale": 1.0
+        },
+        "long_term_deferred_amortization": {
+          "field": 137,
+          "fn": 138,
+          "scale": 1.0
+        },
+        "loss_on_disposal_of_assets": {
+          "field": 138,
+          "fn": 139,
+          "scale": 1.0
+        },
+        "fixed_asset_scrap_loss": {
+          "field": 139,
+          "fn": 140,
+          "scale": 1.0
+        },
+        "fair_value_change_loss": {
+          "field": 140,
+          "fn": 141,
+          "scale": 1.0
+        },
+        "financial_expense": {
+          "field": 141,
+          "fn": 142,
+          "scale": 1.0
+        },
+        "investment_loss": {
+          "field": 142,
+          "fn": 143,
+          "scale": 1.0
+        },
+        "deferred_tax_asset_decrease": {
+          "field": 143,
+          "fn": 144,
+          "scale": 1.0
+        },
+        "deferred_tax_liability_increase": {
+          "field": 144,
+          "fn": 145,
+          "scale": 1.0
+        },
+        "inventory_decrease": {
+          "field": 145,
+          "fn": 146,
+          "scale": 1.0
+        },
+        "operating_receivables_decrease": {
+          "field": 146,
+          "fn": 147,
+          "scale": 1.0
+        },
+        "operating_payables_increase": {
+          "field": 147,
+          "fn": 148,
+          "scale": 1.0
+        },
+        "other_adjustments": {
+          "field": 148,
+          "fn": 149,
+          "scale": 1.0
+        },
+        "net_cash_flows_oper_act_2": {
+          "field": 149,
+          "fn": 150,
+          "scale": 1.0
+        },
+        "debt_to_equity": {
+          "field": 150,
+          "fn": 151,
+          "scale": 1.0
+        },
+        "convertible_bond_in_one_year": {
+          "field": 151,
+          "fn": 152,
+          "scale": 1.0
+        },
+        "finance_lease_fixed_assets": {
+          "field": 152,
+          "fn": 153,
+          "scale": 1.0
+        },
+        "cash_end_balance": {
+          "field": 153,
+          "fn": 154,
+          "scale": 1.0
+        },
+        "less_cash_begin_balance": {
+          "field": 154,
+          "fn": 155,
+          "scale": 1.0
+        },
+        "add_cash_equiv_end_balance": {
+          "field": 155,
+          "fn": 156,
+          "scale": 1.0
+        },
+        "less_cash_equiv_begin_balance": {
+          "field": 156,
+          "fn": 157,
+          "scale": 1.0
+        },
+        "net_incr_cash_cash_equiv_adj": {
+          "field": 157,
+          "fn": 158,
+          "scale": 1.0
+        },
+        "operating_cash_flow_income": {
+          "field": 233,
+          "fn": 234,
+          "scale": 1.0
+        },
+        "investing_cash_flow_income": {
+          "field": 234,
+          "fn": 235,
+          "scale": 1.0
+        },
+        "financing_cash_flow_income": {
+          "field": 235,
+          "fn": 236,
+          "scale": 1.0
+        },
+        "net_cash_flow_income": {
+          "field": 236,
+          "fn": 237,
+          "scale": 1.0
+        }
+      },
+      "zero_fill": [
+        "other_cash_effect"
+      ],
+      "mapped_columns": 64,
+      "zero_fill_columns": 1
+    },
+    "pershare_index": {
+      "columns": {
+        "s_fa_ocfps": {
+          "field": 6,
+          "fn": 7,
+          "scale": 1.0
+        },
+        "s_fa_bps": {
+          "field": 3,
+          "fn": 4,
+          "scale": 1.0
+        },
+        "s_fa_eps_basic": {
+          "field": 0,
+          "fn": 1,
+          "scale": 1.0
+        },
+        "s_fa_undistributedps": {
+          "field": 2,
+          "fn": 3,
+          "scale": 1.0
+        },
+        "s_fa_surpluscapitalps": {
+          "field": 4,
+          "fn": 5,
+          "scale": 1.0
+        },
+        "inc_revenue_rate": {
+          "field": 182,
+          "fn": 183,
+          "scale": 1.0
+        },
+        "inc_net_profit_rate": {
+          "field": 183,
+          "fn": 184,
+          "scale": 1.0
+        },
+        "net_roe": {
+          "field": 196,
+          "fn": 197,
+          "scale": 1.0
+        },
+        "gear_ratio": {
+          "field": 209,
+          "fn": 210,
+          "scale": 1.0
+        },
+        "inventory_turnover": {
+          "field": 172,
+          "fn": 173,
+          "scale": 1.0
+        },
+        "s_fa_cfps": {
+          "field": 6,
+          "fn": 7,
+          "scale": 1.0
+        },
+        "s_fa_eps_deducted": {
+          "field": 1,
+          "fn": 2,
+          "scale": 1.0
+        },
+        "s_fa_weighted_roe": {
+          "field": 280,
+          "fn": 281,
+          "scale": 1.0
+        },
+        "s_fa_eps_deducted_q": {
+          "field": 281,
+          "fn": 282,
+          "scale": 1.0
+        },
+        "inc_oper_profit_rate": {
+          "field": 188,
+          "fn": 189,
+          "scale": 1.0
+        },
+        "inc_deducted_eps_rate": {
+          "field": 189,
+          "fn": 190,
+          "scale": 1.0
+        },
+        "inc_deducted_net_profit_rate": {
+          "field": 190,
+          "fn": 191,
+          "scale": 1.0
+        },
+        "cost_expense_profit_rate": {
+          "field": 192,
+          "fn": 193,
+          "scale": 1.0
+        },
+        "operating_profit_margin": {
+          "field": 193,
+          "fn": 194,
+          "scale": 1.0
+        },
+        "tax_rate_operating": {
+          "field": 194,
+          "fn": 195,
+          "scale": 1.0
+        },
+        "cost_rate_operating": {
+          "field": 195,
+          "fn": 196,
+          "scale": 1.0
+        },
+        "roe_dupont": {
+          "field": 196,
+          "fn": 197,
+          "scale": 1.0
+        },
+        "return_on_investment": {
+          "field": 197,
+          "fn": 198,
+          "scale": 1.0
+        },
+        "net_profit_margin": {
+          "field": 198,
+          "fn": 199,
+          "scale": 1.0
+        },
+        "roa": {
+          "field": 199,
+          "fn": 200,
+          "scale": 1.0
+        },
+        "net_margin": {
+          "field": 200,
+          "fn": 201,
+          "scale": 1.0
+        },
+        "gross_margin": {
+          "field": 201,
+          "fn": 202,
+          "scale": 1.0
+        },
+        "three_fee_ratio": {
+          "field": 202,
+          "fn": 203,
+          "scale": 1.0
+        },
+        "admin_expense_ratio": {
+          "field": 203,
+          "fn": 204,
+          "scale": 1.0
+        },
+        "financial_expense_ratio": {
+          "field": 204,
+          "fn": 205,
+          "scale": 1.0
+        },
+        "deducted_net_profit_2": {
+          "field": 205,
+          "fn": 206,
+          "scale": 1.0
+        },
+        "ebit": {
+          "field": 206,
+          "fn": 207,
+          "scale": 1.0
+        },
+        "ebitda": {
+          "field": 207,
+          "fn": 208,
+          "scale": 1.0
+        },
+        "ebitda_to_revenue": {
+          "field": 208,
+          "fn": 209,
+          "scale": 1.0
+        },
+        "s_fa_net_cfps": {
+          "field": 224,
+          "fn": 225,
+          "scale": 1.0
+        },
+        "operating_cash_flow_to_net_profit": {
+          "field": 227,
+          "fn": 228,
+          "scale": 1.0
+        },
+        "inc_equity_rate": {
+          "field": 184,
+          "fn": 185,
+          "scale": 1.0
+        },
+        "inc_fixed_asset_rate": {
+          "field": 185,
+          "fn": 186,
+          "scale": 1.0
+        },
+        "inc_total_asset_rate": {
+          "field": 186,
+          "fn": 187,
+          "scale": 1.0
+        },
+        "inc_investment_income_rate": {
+          "field": 187,
+          "fn": 188,
+          "scale": 1.0
+        },
+        "current_ratio": {
+          "field": 158,
+          "fn": 159,
+          "scale": 1.0
+        },
+        "quick_ratio": {
+          "field": 159,
+          "fn": 160,
+          "scale": 1.0
+        },
+        "cash_ratio": {
+          "field": 160,
+          "fn": 161,
+          "scale": 1.0
+        },
+        "interest_coverage": {
+          "field": 161,
+          "fn": 162,
+          "scale": 1.0
+        },
+        "tangible_asset_debt_ratio": {
+          "field": 165,
+          "fn": 166,
+          "scale": 1.0
+        },
+        "equity_multiplier": {
+          "field": 166,
+          "fn": 167,
+          "scale": 1.0
+        },
+        "equity_to_liability": {
+          "field": 167,
+          "fn": 168,
+          "scale": 1.0
+        },
+        "tangible_asset_to_liability": {
+          "field": 168,
+          "fn": 169,
+          "scale": 1.0
+        },
+        "operating_cf_to_liability": {
+          "field": 169,
+          "fn": 170,
+          "scale": 1.0
+        },
+        "ebitda_to_liability": {
+          "field": 170,
+          "fn": 171,
+          "scale": 1.0
+        },
+        "receivables_turnover": {
+          "field": 171,
+          "fn": 172,
+          "scale": 1.0
+        },
+        "working_capital_turnover": {
+          "field": 173,
+          "fn": 174,
+          "scale": 1.0
+        },
+        "total_asset_turnover": {
+          "field": 174,
+          "fn": 175,
+          "scale": 1.0
+        },
+        "fixed_asset_turnover": {
+          "field": 175,
+          "fn": 176,
+          "scale": 1.0
+        },
+        "receivables_turnover_days": {
+          "field": 176,
+          "fn": 177,
+          "scale": 1.0
+        },
+        "inventory_turnover_days": {
+          "field": 177,
+          "fn": 178,
+          "scale": 1.0
+        },
+        "current_asset_turnover": {
+          "field": 178,
+          "fn": 179,
+          "scale": 1.0
+        },
+        "current_asset_turnover_days": {
+          "field": 179,
+          "fn": 180,
+          "scale": 1.0
+        },
+        "total_asset_turnover_days": {
+          "field": 180,
+          "fn": 181,
+          "scale": 1.0
+        },
+        "equity_turnover": {
+          "field": 181,
+          "fn": 182,
+          "scale": 1.0
+        },
+        "revenue_cash_content": {
+          "field": 219,
+          "fn": 220,
+          "scale": 1.0
+        },
+        "operating_cf_to_operating_profit": {
+          "field": 220,
+          "fn": 221,
+          "scale": 1.0
+        },
+        "sales_cash_to_revenue": {
+          "field": 221,
+          "fn": 222,
+          "scale": 1.0
+        },
+        "operating_cf_to_revenue": {
+          "field": 222,
+          "fn": 223,
+          "scale": 1.0
+        },
+        "capex_to_depreciation": {
+          "field": 223,
+          "fn": 224,
+          "scale": 1.0
+        },
+        "operating_cf_to_short_debt": {
+          "field": 225,
+          "fn": 226,
+          "scale": 1.0
+        },
+        "operating_cf_to_total_debt": {
+          "field": 226,
+          "fn": 227,
+          "scale": 1.0
+        },
+        "total_asset_cash_recovery": {
+          "field": 228,
+          "fn": 229,
+          "scale": 1.0
+        },
+        "current_asset_ratio": {
+          "field": 210,
+          "fn": 211,
+          "scale": 1.0
+        },
+        "cash_asset_ratio": {
+          "field": 211,
+          "fn": 212,
+          "scale": 1.0
+        },
+        "inventory_ratio": {
+          "field": 212,
+          "fn": 213,
+          "scale": 1.0
+        },
+        "fixed_asset_ratio": {
+          "field": 213,
+          "fn": 214,
+          "scale": 1.0
+        },
+        "debt_structure_ratio": {
+          "field": 214,
+          "fn": 215,
+          "scale": 1.0
+        },
+        "equity_to_invested_capital": {
+          "field": 215,
+          "fn": 216,
+          "scale": 1.0
+        },
+        "equity_to_interest_bearing_debt": {
+          "field": 216,
+          "fn": 217,
+          "scale": 1.0
+        },
+        "tangible_asset_to_net_debt": {
+          "field": 217,
+          "fn": 218,
+          "scale": 1.0
+        }
+      },
+      "zero_fill": [],
+      "mapped_columns": 76,
+      "zero_fill_columns": 0
+    },
+    "per_share": {
+      "columns": {
+        "net_profit_ttm": {
+          "field": 275,
+          "fn": 276,
+          "scale": 1.0
+        },
+        "revenue_ttm": {
+          "field": 282,
+          "fn": 283,
+          "scale": 10000.0
+        },
+        "operating_cf_ttm": {
+          "field": 306,
+          "fn": 307,
+          "scale": 1.0
+        },
+        "net_profit_parent_ttm": {
+          "field": 307,
+          "fn": 308,
+          "scale": 10000.0
+        },
+        "deducted_net_profit_ttm": {
+          "field": 308,
+          "fn": 309,
+          "scale": 10000.0
+        },
+        "net_cash_flow_ttm": {
+          "field": 309,
+          "fn": 310,
+          "scale": 10000.0
+        },
+        "investing_cf_ttm": {
+          "field": 315,
+          "fn": 316,
+          "scale": 10000.0
+        }
+      },
+      "zero_fill": [],
+      "mapped_columns": 7,
+      "zero_fill_columns": 0
+    },
+    "capital": {
+      "columns": {
+        "total_capital": {
+          "field": 237,
+          "fn": 238,
+          "scale": 1.0
+        },
+        "circulating_capital": {
+          "field": 238,
+          "fn": 239,
+          "scale": 1.0
+        },
+        "restrict_circulating_capital": {
+          "field": 266,
+          "fn": 267,
+          "scale": 1.0
+        },
+        "circulating_b_shares": {
+          "field": 239,
+          "fn": 240,
+          "scale": 1.0
+        },
+        "circulating_h_shares": {
+          "field": 240,
+          "fn": 241,
+          "scale": 1.0
+        },
+        "free_float_shares": {
+          "field": 265,
+          "fn": 266,
+          "scale": 1.0
+        }
+      },
+      "zero_fill": [],
+      "mapped_columns": 6,
+      "zero_fill_columns": 0
+    },
+    "holder_num": {
+      "columns": {
+        "holder_num": {
+          "field": 241,
+          "fn": 242,
+          "scale": 1.0
+        },
+        "top1_holder_shares": {
+          "field": 242,
+          "fn": 243,
+          "scale": 1.0
+        },
+        "top10_float_holder_shares": {
+          "field": 243,
+          "fn": 244,
+          "scale": 1.0
+        },
+        "top10_holder_shares": {
+          "field": 244,
+          "fn": 245,
+          "scale": 1.0
+        },
+        "institution_count": {
+          "field": 245,
+          "fn": 246,
+          "scale": 1.0
+        },
+        "institution_holdings": {
+          "field": 246,
+          "fn": 247,
+          "scale": 1.0
+        },
+        "qfii_institution_count": {
+          "field": 247,
+          "fn": 248,
+          "scale": 1.0
+        },
+        "qfii_holdings": {
+          "field": 248,
+          "fn": 249,
+          "scale": 1.0
+        },
+        "broker_institution_count": {
+          "field": 249,
+          "fn": 250,
+          "scale": 1.0
+        },
+        "broker_holdings": {
+          "field": 250,
+          "fn": 251,
+          "scale": 1.0
+        },
+        "insurance_institution_count": {
+          "field": 251,
+          "fn": 252,
+          "scale": 1.0
+        },
+        "insurance_holdings": {
+          "field": 252,
+          "fn": 253,
+          "scale": 1.0
+        },
+        "fund_institution_count": {
+          "field": 253,
+          "fn": 254,
+          "scale": 1.0
+        },
+        "fund_holdings": {
+          "field": 254,
+          "fn": 255,
+          "scale": 1.0
+        },
+        "social_security_count": {
+          "field": 255,
+          "fn": 256,
+          "scale": 1.0
+        },
+        "social_security_holdings": {
+          "field": 256,
+          "fn": 257,
+          "scale": 1.0
+        },
+        "private_equity_count": {
+          "field": 257,
+          "fn": 258,
+          "scale": 1.0
+        },
+        "private_equity_holdings": {
+          "field": 258,
+          "fn": 259,
+          "scale": 1.0
+        },
+        "finance_company_count": {
+          "field": 259,
+          "fn": 260,
+          "scale": 1.0
+        },
+        "finance_company_holdings": {
+          "field": 260,
+          "fn": 261,
+          "scale": 1.0
+        },
+        "annuity_count": {
+          "field": 261,
+          "fn": 262,
+          "scale": 1.0
+        },
+        "annuity_holdings": {
+          "field": 262,
+          "fn": 263,
+          "scale": 1.0
+        },
+        "top10_float_holder_a_shares": {
+          "field": 263,
+          "fn": 264,
+          "scale": 1.0
+        },
+        "top1_float_holder_shares": {
+          "field": 264,
+          "fn": 265,
+          "scale": 1.0
+        },
+        "bank_institution_count": {
+          "field": 271,
+          "fn": 272,
+          "scale": 1.0
+        },
+        "bank_holdings": {
+          "field": 272,
+          "fn": 273,
+          "scale": 1.0
+        },
+        "general_legal_person_count": {
+          "field": 273,
+          "fn": 274,
+          "scale": 1.0
+        },
+        "general_legal_person_holdings": {
+          "field": 274,
+          "fn": 275,
+          "scale": 1.0
+        },
+        "trust_institution_count": {
+          "field": 276,
+          "fn": 277,
+          "scale": 1.0
+        },
+        "trust_holdings": {
+          "field": 277,
+          "fn": 278,
+          "scale": 1.0
+        },
+        "special_legal_person_count": {
+          "field": 278,
+          "fn": 279,
+          "scale": 1.0
+        },
+        "special_legal_person_holdings": {
+          "field": 279,
+          "fn": 280,
+          "scale": 1.0
+        },
+        "national_team_holdings": {
+          "field": 283,
+          "fn": 284,
+          "scale": 10000.0
+        }
+      },
+      "zero_fill": [],
+      "mapped_columns": 33,
+      "zero_fill_columns": 0
+    }
+  }
+}

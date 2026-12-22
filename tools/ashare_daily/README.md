@@ -17,6 +17,9 @@ tools/ashare_daily/
   check_daily.py                # 监控/健康检查（分区存在、行数、NaN、原始覆盖）
   cleanup_staging.py            # staging 清理（默认 dry-run，--delete 才删）
   margin_update.py              # 两融余额日更（Eastmoney API）
+  build_tdx_financial.py        # 本地 TDX 专业财务 gpcw + gbbq -> 官方 7 财务表/分红因子
+  fetch_fin_announcements.py    # 公告日期缓存（Tushare API / EastMoney）
+  validate_fin_sources.py       # TDX / Tushare / EastMoney 对官方历史逐列核对
   ashare_daily/
     __init__.py
     common.py                   # 路径/分区读写/原子写/股票池
@@ -26,9 +29,17 @@ tools/ashare_daily/
     l1.py                       # L1 因子引擎（119 列）
     l2.py                       # L2 因子引擎（211 列，适配 .tck/.img -> Wind 口径）
     wind_io.py                  # Wind/baidudesk 行情/逐笔成交/逐笔委托 CSV 读取与快照补齐
+    fin_schema.py               # 官方 15 数据集 schema/代码后缀/映射配置加载
+    tdx_fin.py                  # gpcw*.zip 专业财务（Fn1..658）-> 官方 7 财务表
+    tdx_dividend.py             # gbbq category 1/15 -> dividend_factors + 复权因子
+    tushare_fin.py              # D:\tushare-data 本地 VIP 表/交易日历/公告日期适配
+    eastmoney_fin.py            # EastMoney F10 财报/指标/股东/股本/分红/公司资料适配
+    fin_compare.py              # 多源与官方历史逐列对齐核对/报告
     l2_ref/                     # 从 scripts/l2_alpha300_factors.zip 归档的 12 个 L2 公式模块
   tests/
     test_l2_io.py
+    test_wind_io.py
+    test_fin_sources.py
 ```
 
 Rust 采集器源码在 `tools/ashare_collector/`（构建产物不入库）。
@@ -68,6 +79,26 @@ python tools/ashare_daily/validate_daily.py --date 20261218 --dataset l1_l2_fact
 # 8) 监控检查 & staging 清理演练
 python tools/ashare_daily/check_daily.py --date 20261221
 python tools/ashare_daily/cleanup_staging.py --keep-days 7
+
+# 9) TDX 专业财务数据（gpcw*.zip）解析到官方 7 张财务表（默认写到 data/ashare_build/tdx_fin）
+python tools/ashare_daily/build_tdx_financial.py \
+  --datasets balance,income,cashflow,pershare_index,per_share,capital,holder_num \
+  --announcements data/ashare_fin_cache/announcements.parquet
+# 分红送配 + 复权因子（gbbq category 1/15 + official daily_unadjusted 前收盘）
+python tools/ashare_daily/build_tdx_financial.py --datasets dividend_factors
+# 需要直接覆盖官方目录时加 --write-quantdb（默认只写独立构建目录）
+
+# 10) 多源核对（TDX / Tushare 本地 / EastMoney F10 对官方历史）
+python tools/ashare_daily/validate_fin_sources.py --source tdx \
+  --src-root data/ashare_build/tdx_fin --datasets all \
+  --out-json temp/fin_validate_tdx.json --out-md temp/fin_validate_tdx.md
+python tools/ashare_daily/validate_fin_sources.py --source tushare \
+  --datasets balance,income,cashflow,pershare_index,holder_num
+python tools/ashare_daily/validate_fin_sources.py --source eastmoney \
+  --symbols 000001.SZ,600519.SH,000002.SZ
+# 公告日期缓存（Tushare Pro token 从环境/.env 读取，不打印；可换 --provider eastmoney）
+python tools/ashare_daily/fetch_fin_announcements.py --provider tushare_api \
+  --start 20160331 --end 20260930
 ```
 
 环境要求：
