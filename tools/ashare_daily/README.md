@@ -17,6 +17,7 @@ tools/ashare_daily/
   check_daily.py                # 监控/健康检查（分区存在、行数、NaN、原始覆盖）
   cleanup_staging.py            # staging 清理（默认 dry-run，--delete 才删）
   margin_update.py              # 两融余额日更（Eastmoney API）
+  update_reference.py           # 低频/财务/外部因子 15 数据集自更新 CLI（本地优先，--online 刷新远端）
   build_tdx_financial.py        # 本地 TDX 专业财务 gpcw + gbbq -> 官方 7 财务表/分红因子
   fetch_fin_announcements.py    # 公告日期缓存（Tushare API / EastMoney）
   validate_fin_sources.py       # TDX / Tushare / EastMoney 对官方历史逐列核对
@@ -34,6 +35,7 @@ tools/ashare_daily/
     l2.py                       # L2 因子引擎（211 列，适配 .tck/.img -> Wind 口径）
     wind_io.py                  # Wind/baidudesk 行情/逐笔成交/逐笔委托 CSV 读取与快照补齐
     fin_schema.py               # 官方 15 数据集 schema/代码后缀/映射配置加载
+    reference_update.py         # 低频/财务/ETF/外部因子自更新核心（增量按 key 合并，保留官方历史）
     tdx_fin.py                  # gpcw*.zip 专业财务（Fn1..658）-> 官方 7 财务表
     tdx_dividend.py             # gbbq category 1/15 -> dividend_factors + 复权因子
     tushare_fin.py              # D:\tushare-data 本地 VIP 表/交易日历/公告日期适配
@@ -55,6 +57,7 @@ tools/ashare_daily/
     test_l2_io.py
     test_wind_io.py
     test_fin_sources.py
+    test_reference_update.py    # 低频/财务合并/交易日历/ETF K线自更新测试
 ```
 
 Rust 采集器源码在 `tools/ashare_collector/`（构建产物不入库）。
@@ -84,7 +87,19 @@ python tools/ashare_daily/build_l2_wind.py --date 20261218 \
   --output-dir temp/shadow_wind_20261218_v5
 
 # 6) 端到端日更（官方 daily_unadjusted 到位后执行；--collect 可先采 L2）
+#    默认自动更新全部 26 个数据集：L1/L2 + 13 个低频/财务 + factor_dictionary/etf_factors
 python tools/ashare_daily/run_daily.py --date 20261222 --collect --workers 8 --collect-workers 12
+
+# 6b) 低频/财务/外部因子 + daily_unadjusted 单独自更新（默认只用本地缓存，--online 刷新远端）
+python tools/ashare_daily/update_reference.py --date 20261222
+python tools/ashare_daily/update_reference.py --date 20261222 --online
+python tools/ashare_daily/update_reference.py --date 20261222 --datasets balance,income,dividend_factors
+python tools/ashare_daily/update_reference.py --date 20261222 --no-write   # 只报告增量不落盘
+
+# 6c) run_daily 在 daily_unadjusted 缺失时会自动从本地 TDX .day 生成；也可独立运行
+python tools/tdx_day_to_quantdb.py --date 20261222
+
+# run_daily 常用开关：--skip-reference / --skip-factor-dictionary / --skip-etf-factors
 
 # 7) 与官方重叠日影子对比
 python tools/ashare_daily/validate_daily.py --date 20261218 --dataset l1_l2_factors \
@@ -132,6 +147,7 @@ python tools/ashare_daily/fetch_fin_announcements.py --provider tushare_api \
 
 ## 各阶段状态
 
+- 26 数据集自更新：`run_daily.py` 已覆盖日更 11 个 + 低频/财务 13 个 + 外部因子快照 2 个（`reference_update.py` / `update_reference.py`）；`daily_unadjusted` 由 `tools/tdx_day_to_quantdb.py` 更新。官方历史行只读保留，新 key 增量合并。
 - P1：L1 日更工厂已落地并生成 20261221 全市场分区（119 列 `l1_factors` 等 8 个数据集）。
 - P2：Rust L2 采集器已完成全市场单日实测；staging 清理、校验、监控脚本齐备。
 - P3：211 列 L2 因子引擎已实现；公式来源已定位到归档 `scripts/l2_alpha300_factors.zip`（12 个模块）并接入 `l2_ref/`，与官方 20261218 全市场逐列对照（详见进展文档）；`.img` 快速路径已补齐官方午休/盘后行集并修正 SZ `U` 委托类型，`build_l2_elths.py` 支持 .img 行集 + elths 精确股数覆盖。

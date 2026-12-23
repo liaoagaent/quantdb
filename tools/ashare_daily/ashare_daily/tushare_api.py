@@ -42,12 +42,20 @@ class TushareApiClient:
         *,
         timeout: float = 60.0,
         retries: int = 2,
+        offline: bool = False,
     ) -> None:
         self.cache_root = Path(cache_root) if cache_root else cache_dir() / "tushare_api"
         self.cache_root.mkdir(parents=True, exist_ok=True)
         self.timeout = timeout
         self.retries = retries
-        self._token = _read_token()
+        self.offline = offline
+        if offline:
+            try:
+                self._token = _read_token()
+            except RuntimeError:
+                self._token = ""
+        else:
+            self._token = _read_token()
         self.session = requests.Session()
 
     def _cache_path(self, api_name: str, key: str) -> Path:
@@ -71,6 +79,8 @@ class TushareApiClient:
         path = self._cache_path(api_name, key)
         if path.is_file() and not refresh:
             return pd.read_parquet(path)
+        if self.offline and not path.is_file():
+            raise RuntimeError(f"offline mode: no cached Tushare response for {api_name}")
         payload = {
             "api_name": api_name,
             "token": self._token,
@@ -177,6 +187,47 @@ class TushareApiClient:
                 snap = df[df["trade_date"] == latest].copy()
                 return snap, latest
         return pd.DataFrame(columns=["index_code", "trade_date", "con_code", "weight"]), ""
+
+    def fund_daily(
+        self, trade_date: str, *, refresh: bool = False
+    ) -> pd.DataFrame:
+        date = str(trade_date).replace("-", "")[:8]
+        return self.query(
+            "fund_daily",
+            {"trade_date": date},
+            fields=(
+                "ts_code,trade_date,open,high,low,close,pre_close,"
+                "change,pct_chg,vol,amount"
+            ),
+            refresh=refresh,
+        )
+
+    def fund_basic(self, *, refresh: bool = False) -> pd.DataFrame:
+        return self.query(
+            "fund_basic",
+            {"market": "E"},
+            fields="ts_code,name,management,found_date,list_date,market,fund_type,status",
+            refresh=refresh,
+        )
+
+    def trade_calendar(
+        self,
+        start_date: str,
+        end_date: str,
+        *,
+        exchange: str = "SSE",
+        refresh: bool = False,
+    ) -> pd.DataFrame:
+        return self.query(
+            "trade_cal",
+            {
+                "exchange": exchange,
+                "start_date": str(start_date).replace("-", "")[:8],
+                "end_date": str(end_date).replace("-", "")[:8],
+            },
+            fields="exchange,cal_date,is_open,pretrade_date",
+            refresh=refresh,
+        )
 
     def new_share(self, *, refresh: bool = False) -> pd.DataFrame:
         """Fetch IPO issue prices (Tushare ``new_share`` starts around 2010)."""

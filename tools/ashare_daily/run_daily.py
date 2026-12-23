@@ -40,12 +40,32 @@ import margin_update as mu  # noqa: E402
 import validate_daily as vd  # noqa: E402
 from ashare_daily import l1, l2  # noqa: E402
 from ashare_daily.common import data_dir, partition_path  # noqa: E402
+from ashare_daily.reference_update import (  # noqa: E402
+    update_daily_unadjusted,
+    update_reference_datasets,
+)
+from ashare_daily.fin_schema import FIN_DATASETS  # noqa: E402
+from ashare_daily.tdx_local import DEFAULT_TDX_DIR  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("ashare_daily.run")
 
-VERSION = "ashare_daily_v1"
+VERSION = "ashare_daily_v2"
 FACTOR_SPEC = REPO_ROOT / "config" / "features" / "ashare_l1_l2_factor_spec_v1.json"
+PRE_REFERENCE_DATASETS = [
+    "trading_calendar",
+    *FIN_DATASETS,
+    "dividend_factors",
+    "etf_kline",
+    "etf_adjust_factors",
+    "sector_concept",
+    "index_weights",
+]
+POST_REFERENCE_DATASETS = [
+    "instrument_detail",
+    "factor_dictionary",
+    "etf_factors",
+]
 
 
 def _sha256(path: Path) -> str:
@@ -95,6 +115,12 @@ def run(
     force_l1: bool = False,
     validate_official: bool = False,
     l2_limit: int = 0,
+    online: bool = False,
+    skip_reference: bool = False,
+    skip_factor_dictionary: bool = False,
+    skip_etf_factors: bool = False,
+    factor_cache_size: int = 16,
+    tdx_root: str | Path = DEFAULT_TDX_DIR,
 ) -> dict:
     date_str = str(date_str).replace("-", "")[:8]
     root = Path(root) if root else data_dir()
@@ -114,6 +140,29 @@ def run(
             sys.argv = old
         report["steps"]["collect_l2"] = {"returncode": int(rc)}
 
+    # Upstream daily_unadjusted: auto-create from local TDX .day files when
+    # missing so a fresh target date can run end-to-end.
+    if not skip_reference and not partition_path(
+        root, "1_kline_data/daily_unadjusted", date_str
+    ).is_file():
+        report["steps"]["daily_unadjusted"] = update_daily_unadjusted(
+            root, date_str, tdx_root=tdx_root, write=True
+        )
+
+    # Reference/low-frequency self-updates needed before the daily L1 build:
+    # trading calendar, financial panels, dividend events and ETF inputs.
+    if not skip_reference:
+        report["steps"]["reference_pre"] = update_reference_datasets(
+            root,
+            date_str,
+            datasets=PRE_REFERENCE_DATASETS,
+            tdx_root=tdx_root,
+            online=online,
+            write=True,
+            workers=workers,
+            cache_size=factor_cache_size,
+        )
+
     l1_report = None
     if not skip_l1:
         l1_report = bd.build_daily(date_str, root=root, datasets=list(bd.ALL_DATASETS), force=force_l1)
@@ -125,6 +174,25 @@ def run(
         )
         report["steps"]["l2_factors"] = l1_report
         report["steps"]["l1_netflow_patch"] = l1.update_netflow_rank_from_l2(root, date_str)
+
+    # Post-L1/L2 reference updates: instrument snapshot (needs valuation/
+    # features), 571-column factor_dictionary and 288-column etf_factors.
+    if not skip_reference:
+        post_datasets = ["instrument_detail"]
+        if not skip_factor_dictionary:
+            post_datasets.append("factor_dictionary")
+        if not skip_etf_factors:
+            post_datasets.append("etf_factors")
+        report["steps"]["reference_post"] = update_reference_datasets(
+            root,
+            date_str,
+            datasets=post_datasets,
+            tdx_root=tdx_root,
+            online=online,
+            write=True,
+            workers=workers,
+            cache_size=factor_cache_size,
+        )
 
     if not skip_margin:
         try:
@@ -144,6 +212,12 @@ def run(
         ]
     if not skip_l2:
         targets.append("6_ml_datasets/l1_l2_factors")
+    if not skip_reference:
+        if not skip_factor_dictionary:
+            targets.append("6_ml_datasets/factor_dictionary")
+        if not skip_etf_factors:
+            targets.append("6_ml_datasets/etf_factors")
+        targets.append("4_bond_etf/etf_kline")
     mrep = report["steps"].get("margin_trading")
     if isinstance(mrep, dict) and mrep.get("available") and not mrep.get("skipped"):
         targets.append("2_base_sector/margin_trading")
@@ -178,12 +252,39 @@ def main() -> int:
     ap.add_argument("--force-l1", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--audit-dir", default="")
+    ap.add_argument(
+        "--online",
+        action="store_true",
+        help="refresh remote Tushare/EastMoney reference sources (default local-only)",
+    )
+    ap.add_argument(
+        "--skip-reference",
+        action="store_true",
+        help="skip the 15 non-daily / external-factor reference dataset updates",
+    )
+    ap.add_argument(
+        "--skip-factor-dictionary",
+        action="store_true",
+        help="skip building the target-date 571-column factor_dictionary snapshot",
+    )
+    ap.add_argument(
+        "--skip-etf-factors",
+        action="store_true",
+        help="skip building the target-date 288-column etf_factors snapshot",
+    )
+    ap.add_argument("--factor-cache-size", type=int, default=16)
+    ap.add_argument("--tdx-root", default=str(DEFAULT_TDX_DIR))
     args = ap.parse_args()
     root = Path(args.data_dir) if args.data_dir else None
     raw_root = Path(args.raw_root) if args.raw_root else None
     rep = run(args.date, root=root, raw_root=raw_root, workers=args.workers, collect=args.collect,
               collect_workers=args.collect_workers, skip_l1=args.skip_l1, skip_l2=args.skip_l2,
-              skip_margin=args.skip_margin, force_l1=args.force_l1, l2_limit=args.limit)
+              skip_margin=args.skip_margin, force_l1=args.force_l1, l2_limit=args.limit,
+              online=args.online, skip_reference=args.skip_reference,
+              skip_factor_dictionary=args.skip_factor_dictionary,
+              skip_etf_factors=args.skip_etf_factors,
+              factor_cache_size=args.factor_cache_size,
+              tdx_root=args.tdx_root)
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     if args.audit_dir:
         ad = Path(args.audit_dir)

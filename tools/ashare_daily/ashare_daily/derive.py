@@ -140,6 +140,34 @@ def ensure_adjusted_daily(root: Path, date_str: str) -> tuple[pd.DataFrame, pd.D
     # fallback latest unadjusted date if mismatch
     if not factor_map and prev_dates_u:
         pass
+    # Ex-dividend events on the target date change the cumulative qfq ratio.
+    # Use the updated local dividend_factors (TDX gbbq) only for symbols with
+    # an event dated today; all other symbols keep the prior ratio.
+    try:
+        from .reference_update import _load_gbbq_dividend_cached
+        from .tdx_dividend import DEFAULT_GBBQ_PATH
+
+        events = _load_gbbq_dividend_cached(DEFAULT_GBBQ_PATH)
+        if len(events):
+            event_syms = set(
+                events.loc[
+                    pd.to_datetime(events["time"]) == target_time, "Symbol"
+                ].astype(str)
+            )
+            div_base = root / "3_financial_data" / "dividend_factors"
+            for sym in event_syms:
+                dpath = div_base / f"{sym}.parquet"
+                if not dpath.is_file():
+                    continue
+                div = pd.read_parquet(dpath, columns=["time", "adj_factor"])
+                div = div[pd.to_datetime(div["time"]) <= target_time]
+                if not len(div):
+                    continue
+                last_factor = div.sort_values("time")["adj_factor"].dropna()
+                if len(last_factor) and np.isfinite(float(last_factor.iloc[-1])):
+                    factor_map[sym] = float(last_factor.iloc[-1])
+    except Exception as exc:  # noqa: BLE001
+        log.debug("ex-dividend factor lookup skipped: %s", exc)
     fac = u["symbol"].map(factor_map).astype(float)
     # symbols without prior factor default 1.0 (no adjustment events)
     fac = fac.fillna(1.0)
