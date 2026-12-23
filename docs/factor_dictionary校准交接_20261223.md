@@ -175,3 +175,10 @@ $env:PYTHONPATH="tools\ashare_daily;."
 3. 继续定位 R(o)/R(c)/R(l)/R(h)/R(vwap) 的 `1/5583` 排名漂移：验证官方额外 365 个非输出标的（360 BJ + 5 非 BJ）在官方公式面板中的实际数值/复权来源；核对 `daily_backward` vs `l2` 历史 19/day 差异与官方内部面板是否一致；可用多列 `R(o/c/h/l/vwap)` 联合反推官方 rank 值，但仍要防止单日过拟合。
 4. 不要切回 prefix CORR 或 pure Welford CORR（多列回归更差）；如需性能优化，优先保持 pandas Cython rolling 核的分块内存方案，或先确认 Polars/DuckDB 不改变数值语义再考虑。
 5. 当前 36 列非完全匹配中，大量是 `exact` 严格阈值/float32 尾数/单档 rank 漂移；短期可优先做不影响 `abs<0.005` 的文档记录与多日验证，不要为了 exact 引入新 hack。
+
+## 9. 2026-12-24 第八轮（数据源对齐）
+
+- **不改公式文本**：`factor_dictionary.load_panel` 对无 `l1_l2_factors` 覆盖的标的修复 `daily_backward/unadjusted` 累计复权因子非单调回落（当前仅 `920978.BJ`，峰值因子 `1.08278366` 被 `1.05984745` 回落；按 `峰值/最新值` 对全历史常数缩放，收益序列不变）。
+- 四日合并：平均 exact **0.9459 → 0.9567**，abs<0.005 **0.9845 → 0.9847**，exact≥99% 列 **305 → 316**，abs<0.005≥99% 列 **331 → 332**。
+- 20261218 单日：平均 exact **0.9658 → 0.9774**，abs<0.005 **0.9969 → 0.9971**，exact≥99% 列 **318 → 328**，abs<0.005≥99% 列 **337 → 338**；非完全匹配列 **36 → 20**；`feat_wq_a003/a013/a016/Alpha191_064/090/036/074/feat_wq_a050/Alpha101_020/feat_yunyue_cai_ma21` 等四日均值达到/接近 exact 1.0。
+- 最新产物：`temp/fd_test_round16/`（已复制到默认 reference）、`temp/factor_dictionary_validate_round16.json`、`temp/fd_report_round16.md`、`temp/factor_dictionary_validate_round16_multiday.json`、`temp/fd_multiday_validate_round16.md`；正式文档已更新第 13 节。

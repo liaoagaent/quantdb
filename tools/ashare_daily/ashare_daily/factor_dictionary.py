@@ -144,6 +144,36 @@ def load_panel(
         rawc = raw.pivot(index="time", columns="symbol", values="close").reindex(
             index=idx, columns=cols
         )
+        # Symbols outside the l1_l2 snapshot universe rely on daily_backward
+        # directly.  A transient adjustment factor update can leave their
+        # cumulative backward factor below its historical peak (e.g. a
+        # one-day factor spike followed by a stale lower value).  Restore the
+        # cumulative level by scaling the whole history for such symbols;
+        # a constant factor preserves returns and rolling statistics.
+        l2_sym_set = set(l2_syms)
+        non_l2 = [c for c in cols if c not in l2_sym_set]
+        if non_l2:
+            c_arr = W["close"][non_l2].to_numpy(dtype=np.float64, copy=False)
+            u_arr = rawc[non_l2].to_numpy(dtype=np.float64, copy=False)
+            ratios = c_arr / u_arr
+            repaired = 0
+            for j, col in enumerate(non_l2):
+                r = ratios[:, j]
+                if not np.isfinite(r[-1]) or r[-1] <= 0:
+                    continue
+                valid = np.isfinite(r) & (r > 0)
+                peak = float(r[valid].max())
+                last = float(r[-1])
+                if peak > last * (1.0 + 1e-4):
+                    scale = peak / last
+                    for k in ("open", "high", "low", "close"):
+                        W[k].loc[:, col] = W[k][col] * scale
+                    repaired += 1
+            if repaired:
+                log.info(
+                    "panel repaired cumulative adjustment level for %d non-l2 symbols",
+                    repaired,
+                )
         adj = W["close"] / rawc
         # amount/volume is undefined on suspended (zero-volume) days; keep NaN so
         # cross-sectional ranks / rolling statistics skip them like the official engine.
