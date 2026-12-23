@@ -64,6 +64,57 @@ def _win_slices(t: int, w: int):
     return slice(w, t + 1), slice(0, t + 1 - w), slice(w - 1, t)
 
 
+def _stable_pair_rolling(
+    x: np.ndarray,
+    y: np.ndarray,
+    w: int,
+    mode: str,
+    *,
+    min_periods: int,
+    ddof: int = 1,
+) -> np.ndarray:
+    """Numerically stable rolling covariance/correlation.
+
+    The one-pass prefix-sum formula can cancel catastrophically when a short
+    window has very small variance relative to its level (e.g. short-window
+    correlations of cross-sectional ranks).  Pandas' Cython rolling kernels
+    centre each window before accumulating moments, matching the official
+    QuantDB engine.
+    """
+    import pandas as pd
+
+    t, n = x.shape
+    out = np.full((t, n), np.nan, dtype=np.float64)
+    if w <= 1 or t < w:
+        return out
+    chunk = 512
+    for c0 in range(0, n, chunk):
+        c1 = min(c0 + chunk, n)
+        xp = pd.DataFrame(x[:, c0:c1])
+        yp = pd.DataFrame(y[:, c0:c1])
+        roll = xp.rolling(w, min_periods=min_periods)
+        if mode == "corr":
+            vals = roll.corr(yp).to_numpy(dtype=np.float64)
+        else:
+            vals = roll.cov(yp).to_numpy(dtype=np.float64)
+        vals = vals[w - 1 :]
+        valid = np.isfinite(x[:, c0:c1]) & np.isfinite(y[:, c0:c1])
+        cnt = np.empty((t + 1, c1 - c0), dtype=np.float64)
+        cnt[0] = 0.0
+        np.cumsum(valid, axis=0, dtype=np.float64, out=cnt[1:])
+        wc = cnt[w:] - cnt[:-w]
+        ok = wc >= min_periods
+        if mode == "corr":
+            # Official engine emits 0 for enough observations with zero variance.
+            vals = np.where(np.isfinite(vals), vals, 0.0)
+        else:
+            ok &= (wc - ddof) > 0
+            vals = np.where(np.isfinite(vals), vals, 0.0)
+        vals = np.where(ok, vals, np.nan)
+        out[w - 1 :, c0:c1] = vals
+    return out
+
+
 def _cumsum_rolling(
     x: np.ndarray,
     w: int,
@@ -83,6 +134,24 @@ def _cumsum_rolling(
     if w == 1:
         return out
     mp = w if min_periods is None else max(1, min_periods)
+    if mode in {"corr", "cov"} and y is not None:
+        return _stable_pair_rolling(
+            x, np.asarray(y, dtype=np.float64), w, mode, min_periods=mp, ddof=ddof
+        )
+    if mode == "std":
+        import pandas as pd
+
+        chunk = 512
+        for c0 in range(0, n, chunk):
+            c1 = min(c0 + chunk, n)
+            vals = (
+                pd.DataFrame(x[:, c0:c1])
+                .rolling(w, min_periods=mp)
+                .std(ddof=ddof)
+                .to_numpy(dtype=np.float64)
+            )
+            out[:, c0:c1] = vals
+        return out
     chunk = 512
     end_s = slice(w, t + 1)
     start_s = slice(0, t + 1 - w)
@@ -405,6 +474,15 @@ class FactorEvaluatorNP:
         }
         self.template = next(iter(self.vars.values()))
         self.universe_mask = universe_mask
+        # Symbols with no valid return observation at all are not part of the
+        # cross-sectional standardisation universe (official factor engine
+        # drops them before Z-score moments/tail clipping).
+        self._z_valid_cols: np.ndarray | None = None
+        ret = self.vars.get("ret")
+        if isinstance(ret, np.ndarray) and ret.ndim == 2 and ret.shape[1] == self.template.shape[1]:
+            keep = np.isfinite(ret).any(axis=0)
+            if not keep.all():
+                self._z_valid_cols = keep
         self.cache_size = cache_size
         self._cache: dict[Any, Any] = {}
         self._cache_order: list[Any] = []
@@ -648,7 +726,10 @@ class FactorEvaluatorNP:
             def decay_fn(v, valid):
                 vv = np.where(valid, v, 0.0)
                 cnt = valid.sum(axis=2)
-                return (vv @ wt).astype(np.float64) * np.where(cnt >= mp, 1.0, np.nan)
+                wsum = np.where(valid, wt, 0.0).sum(axis=2)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    out = (vv @ wt) / wsum
+                return np.where((cnt >= mp) & (wsum > 0), out, np.nan).astype(np.float64)
             return _sliding_op(x, w, decay_fn, full=False, min_periods=mp)
         if f in {"tsrank", "pricerank"}:
             x = np.asarray(args[0], dtype=np.float64)
@@ -763,15 +844,14 @@ class FactorEvaluatorNP:
             x = np.asarray(args[0], dtype=np.float64)
             n = _win(args[1])
             prev = obs_shift(x, 1)
+            # NaN comparisons are false and count as zero in the rolling sum.
             up = (x > prev).astype(np.float64)
-            up = np.where(np.isfinite(prev) & np.isfinite(x), up, np.nan)
             return (_cumsum_rolling(up, n, "sum", min_periods=n) / n * 100).astype(np.float64)
         if f == "psyma":
             x = np.asarray(args[0], dtype=np.float64)
             n, m = _win(args[1]), _win(args[2])
             prev = obs_shift(x, 1)
             up = (x > prev).astype(np.float64)
-            up = np.where(np.isfinite(prev) & np.isfinite(x), up, np.nan)
             psy = _cumsum_rolling(up, n, "sum", min_periods=n) / n * 100
             span = 2.0 / (m + 1.0)
             return _obs_ewm(psy.astype(np.float64), span)
@@ -807,10 +887,24 @@ class FactorEvaluatorNP:
                 _win(args[3]),
             )
             hl = (high - low).astype(np.float64)
-            e1 = _obs_ewm(hl, 2.0 / (n1 + 1.0))
-            e2 = _obs_ewm(e1, 2.0 / (n1 + 1.0))
-            ratio = (e1 / (e2 + 1e-12)).astype(np.float64)
-            return _cumsum_rolling(ratio, n2, "sum", min_periods=n2)
+            # MASS evaluates nested EWM on the filled pandas panels, then
+            # discards rows where the raw high/low observation is missing.
+            import pandas as pd
+
+            hl_df = pd.DataFrame(hl)
+            e1 = (
+                hl_df.ewm(alpha=2.0 / (n1 + 1.0), adjust=False, ignore_na=False)
+                .mean()
+                .to_numpy(dtype=np.float64)
+            )
+            e2 = (
+                pd.DataFrame(e1)
+                .ewm(alpha=2.0 / (n1 + 1.0), adjust=False, ignore_na=False)
+                .mean()
+                .to_numpy(dtype=np.float64)
+            )
+            ratio = np.where(np.isfinite(hl), e1 / (e2 + 1e-12), np.nan).astype(np.float64)
+            return _cumsum_rolling(ratio, n2, "sum", min_periods=_mp(n2))
         if f == "aroonup":
             x = np.asarray(args[0], dtype=np.float64)
             n = _win(args[1])
@@ -892,6 +986,8 @@ class FactorEvaluatorNP:
             x = x[:, None]
         if self.universe_mask is not None:
             x = np.where(self.universe_mask, x, np.nan)
+        if self._z_valid_cols is not None:
+            x = np.where(self._z_valid_cols[None, :], x, np.nan)
         with np.errstate(invalid="ignore"):
             mu = np.nanmean(x, axis=1, keepdims=True)
             sd = np.nanstd(x, axis=1, ddof=1, keepdims=True)
@@ -949,24 +1045,16 @@ class _RegNP:
 
 
 def _obs_ewm(x: np.ndarray, alpha: float) -> np.ndarray:
-    """EWM (adjust=False) along valid observations (NaNs skipped)."""
+    """Pandas-compatible EWM (adjust=False, ignore_na=False)."""
+    import pandas as pd
+
     x = np.asarray(x, dtype=np.float64)
-    t, cols = x.shape
-    out = np.full(x.shape, np.nan, dtype=np.float64)
-    y = np.zeros(cols, dtype=np.float64)
-    started = np.zeros(cols, dtype=bool)
-    a = float(alpha)
-    for i in range(t):
-        xi = x[i].astype(np.float64, copy=False)
-        m = np.isfinite(xi)
-        if not m.any():
-            continue
-        yy = y.copy()
-        yy[m] = np.where(started[m], (1.0 - a) * y[m] + a * xi[m], xi[m])
-        y = yy
-        started |= m
-        out[i] = np.where(m, y, np.nan).astype(np.float64)
-    return out
+    return (
+        pd.DataFrame(x)
+        .ewm(alpha=float(alpha), adjust=False, ignore_na=False)
+        .mean()
+        .to_numpy(dtype=np.float64)
+    )
 
 
 _CACHEABLE = {
