@@ -286,6 +286,26 @@ COLUMN_FORMULA_OVERRIDES: dict[str, str] = {
     "feat_attn_abn_ret_ma21": (
         "MEAN(ABS(c / (REF(c, 5) + 1e-12) - 1) * turn, 21)"
     ),
+    # Multi-date validation (official 20261215..20261218): the V5 text carries
+    # extra normalization/denominator terms not present in the official factor
+    # engine outputs.  Candidates below were re-scored on all four snapshots.
+    "feat_hivol_ret_std21": (
+        "MEAN(IF(STD(ret, 5) > MEAN(STD(ret, 5), 21), ret, 0), 21)"
+    ),
+    "feat_ratf_rf": "R(-MEAN(turn, 20))",
+    "feat_gbsk_sk": "Z(STD(ret, 120)) + Z(turn)",
+    "feat_diff_beta3": (
+        "CORR(DELTA(log_vol, 1), ret, 60) * STD(ret, 60)"
+    ),
+    "feat_auto_ap": (
+        "Z(DELTA(LOG(mv + 1e-12), 20) - "
+        "DELTA(LOG(MEAN(A + 1e-12, 20)), 20))"
+    ),
+    "feat_amt_attn_diff": (
+        "(Z(1e12 * MEAN(ABS(ret) / (A + 1e-12), 20)) + "
+        "Z(CORR(REF(A, 1), ret, 20)) + "
+        "Z(-ABS(DELTA(c, 20)) / (STD(DELTA(c, 1), 20) + 1e-12))) / 3"
+    ),
 }
 
 

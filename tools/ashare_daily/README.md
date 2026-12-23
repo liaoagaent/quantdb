@@ -23,6 +23,7 @@ tools/ashare_daily/
   validate_fin_sources.py       # TDX / Tushare / EastMoney 对官方历史逐列核对
   validate_reference_sources.py # 基础快照/板块/指数权重/ETF复权因子 对官方核对
   validate_factor_dictionary.py # factor_dictionary 571 列快照对官方 20261218 核对
+  validate_factor_dictionary_multiday.py # factor_dictionary 多日快照一致性校验（默认 20261215~18）
   validate_etf_factors.py     # etf_factors 288 列快照对官方 20261218 核对
   build_reference_datasets.py   # 基础快照/板块/指数权重/ETF复权因子/因子字典/ETF因子 CLI
   ashare_daily/
