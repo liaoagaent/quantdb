@@ -1,7 +1,7 @@
 # factor_dictionary 校准交接记录（2026-12-23）
 
 > 用途：新会话继续 `factor_dictionary` 公式/数值校准时的完整上下文。
-> 当前分支：`my-dev`，最新提交：`6af2e83b9 fix(factor-dictionary): Kahan滚动均值/纯NumPy EWM/输出FLOAT32对齐，单日exact达0.9658`（已推送 `origin/my-dev`）。
+> 当前分支：`my-dev`，最新提交：`c16e9bed6 fix(factor-dictionary): 对齐非l2标的累计复权因子水平，单日exact达0.9774`（后续第九轮已更新至 round17，见文末第 10 节）。
 > 当前工作区：代码无未提交改动；默认参考快照已更新为 `round15` 结果。
 
 ## 1. 目标与约束
@@ -182,3 +182,12 @@ $env:PYTHONPATH="tools\ashare_daily;."
 - 四日合并：平均 exact **0.9459 → 0.9567**，abs<0.005 **0.9845 → 0.9847**，exact≥99% 列 **305 → 316**，abs<0.005≥99% 列 **331 → 332**。
 - 20261218 单日：平均 exact **0.9658 → 0.9774**，abs<0.005 **0.9969 → 0.9971**，exact≥99% 列 **318 → 328**，abs<0.005≥99% 列 **337 → 338**；非完全匹配列 **36 → 20**；`feat_wq_a003/a013/a016/Alpha191_064/090/036/074/feat_wq_a050/Alpha101_020/feat_yunyue_cai_ma21` 等四日均值达到/接近 exact 1.0。
 - 最新产物：`temp/fd_test_round16/`（已复制到默认 reference）、`temp/factor_dictionary_validate_round16.json`、`temp/fd_report_round16.md`、`temp/factor_dictionary_validate_round16_multiday.json`、`temp/fd_multiday_validate_round16.md`；正式文档已更新第 13 节。
+
+
+## 10. 2026-12-24 第九轮：l2 单日复权因子异常修复
+
+- `load_panel` 新增 l2 覆盖标的的单日复权因子凹/尖修复：对复权因子相对前后最近有效交易日越界的单元钳制回邻域区间（本轮 5 个单元：`000615.SZ 20251229`、`000525.SZ 20250618`、`600360.SH 20250626/20250819`、`600603.SH 20251029`）。
+- 单日 20261218：平均 exact **0.9774 → 0.9777**，abs<0.005 **0.9971**，exact≥99% 列 **328 → 329**，abs<0.005≥99% 列 **338**；非完全匹配列 **20 → 18**。
+- 四日合并：平均 exact **0.9567 → 0.9570**，abs<0.005 **0.9847**，exact≥99% 列 **316 → 317**，abs<0.005≥99% 列 **332**。
+- 本轮显著提升：`feat_esg_ddrec`、`feat_jltp_tp` 单日 exact 达 **1.0000**，`Alpha101_039` 0.9062→0.9986（close 1.0）；另修复 `feat_vol_valley_ma21`、`JQ110_EMAC_120`、`f13_0654`、`f13_0670`、`feat_albk_al`、`gtja_023` 等尾数。
+- 剩余 18 列非完全匹配中，仅 `feat_wq_a045`、`feat_vol_ac1_b3` 两列 `abs<0.005<0.99`；公式文本已对照 QuantDB/公开 Alpha101/191 核对一致，属窗口 2/±1 序列 CORR 的浮点并列排名噪声，勿按单日过拟合。
