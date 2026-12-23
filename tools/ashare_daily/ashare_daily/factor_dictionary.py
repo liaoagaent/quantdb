@@ -330,6 +330,113 @@ COLUMN_FORMULA_OVERRIDES: dict[str, str] = {
         "(bench_ret - MEAN(bench_ret, 20))), 2), 20))"
     ),
     "feat_liq_beta_amt": "COV(ABS(ret), A / (adv20 + 1e-12), 60)",
+    # 2026-12-23 third-round follow-up: official implementation keeps the
+    # original "+1" smoothing constants from the factor library; the V5 field
+    # text had rendered them as "+1e-12".
+    "JQ110_ARBR": (
+        "AR($open,$close,$high,$low,20) / "
+        "(BR($open,$close,$high,$low,20) + 1)"
+    ),
+    "feat_ieph_ie": (
+        "Z((SUM(IF(ret > STD(ret, 60), 1, 0), 60) - "
+        "SUM(IF(ret < -1 * STD(ret, 60), 1, 0), 60)) / "
+        "(SUM(IF(ABS(ret) > STD(ret, 60), 1, 0), 60) + 1))"
+    ),
+    "feat_loser_pretom": (
+        "R(-MEAN(ret, 20)) * ((MAX(h, 240) - c) / (MAX(h, 240) + 1))"
+    ),
+    "feat_dspo_sr": "Z((h - l) / (dc + 1) * SIGN(MEAN(ret, 20)))",
+    "feat_yunyue_cai_ma21": (
+        "MEAN(Z(R(c / (REF(c, 20) + 1) - 1) + "
+        "R(v / (MEAN(v, 20) + 1))) * "
+        "SIGN(c / (REF(c, 20) + 1) - 1), 21)"
+    ),
+    "feat_rvsb_rv": "STD(R(c / (REF(c, 20) + 1) - 1), 20)",
+    "feat_pkir_pk": "Z(c / (REF(c, 240) + 1) - 1) - Z(STD(ret, 60))",
+    "feat_cmic_cl": (
+        "R((h - l) / (dc + 1)) * R(v / (MEAN(v, 20) + 1))"
+    ),
+    "feat_esg_ddrec": (
+        "R((c - MIN(c, 60)) / (MAX(c, 252) - MIN(c, 252) + 1))"
+    ),
+    "feat_hml_ratio_ma21": (
+        "MEAN((c - MIN(l, 60)) / (MAX(h, 60) - MIN(l, 60) + 1) * "
+        "v / (MEAN(v, 60) + 1e-12), 21)"
+    ),
+    "feat_eifa_01": (
+        "(R(c / (REF(c, 20) + 1) - 1) + R(turn) - "
+        "R(c / (REF(c, 5) + 1) - 1)) / 3"
+    ),
+    "feat_lg_mix": (
+        "Z(R(c / (REF(c, 20) + 1) - 1) - "
+        "R(c / (REF(c, 5) + 1) - 1) - R(STD(ret, 20)))"
+    ),
+    "a158_RSV30": (
+        "(c - MIN(l, 30)) / (MAX(h, 30) - MIN(l, 30) + 1)"
+    ),
+    "a158_RSV60": (
+        "(c - MIN(l, 60)) / (MAX(h, 60) - MIN(l, 60) + 1)"
+    ),
+    "f13_0291": "MEAN((c - o) / (h - l + 1), 20)",
+    "f13_0550": (
+        "SUM(v * (c - o) / (h - l + 1), 20) / (SUM(v, 20) + 1)"
+    ),
+    "f13_0439": (
+        "EMA_SPAN(100 * SUM(MAX2(c - MEAN(c, 20), 0), 20) / "
+        "(SUM(MAX2(c - MEAN(c, 20), 0), 20) + "
+        "SUM(MAX2(MEAN(c, 20) - c, 0), 20) + 1), 6)"
+    ),
+    "f13_0667": (
+        "SUM(IF(v < REF(v, 1), (c - REF(c, 1)) / (c + 1), 0), 144)"
+    ),
+    "f13_0670": (
+        "SUM(IF(v > REF(v, 1), (c - REF(c, 1)) / (c + 1), 0), 240)"
+    ),
+    # Remaining V5 formulas that also had 1e-12 placeholders where the
+    # official engine actually uses "+1" (verified on 20261215..18).
+    "JQ110_ROC_120": "($close-Ref($close,120))/(Ref($close,120)+1)",
+    "f13_0350": (
+        "(ABS(o - MEAN(c, 20)) + ABS(h - MEAN(c, 20)) + "
+        "ABS(l - MEAN(c, 20)) + ABS(c - MEAN(c, 20))) / (MEAN(c, 20) + 1)"
+    ),
+    "feat_stmm_st": "TSRANK(c / (REF(c, 60) + 1) - 1, 240)",
+    "f13_0121": (
+        "((mv / (np_ttm + 1)) - REF(mv / (np_ttm + 1), 60)) / "
+        "(ABS(REF(mv / (np_ttm + 1), 60)) + 1)"
+    ),
+    "f13_0394": (
+        "(EMA_SPAN(SUM(v * (2 * c - h - l) / (h - l + 1), 60), 12) - "
+        "EMA_SPAN(SUM(v * (2 * c - h - l) / (h - l + 1), 60), 26)) / "
+        "(SUM(v, 60) + 1)"
+    ),
+    "feat_day_rt_ai": "(c / (REF(c, 5) + 1) - 1) - (REF(c, 5) / (REF(c, 10) + 1) - 1)",
+    "feat_mom_nonpretom": (
+        "DELTA(c, 20) / (REF(c, 20) + 1) - DELTA(c, 6) / (REF(c, 6) + 1)"
+    ),
+    "feat_twcr_cr": (
+        "R(DELTA(c, 5) / (REF(c, 5) + 1)) * R(TSRANK(log_vol, 240))"
+    ),
+    "feat_anar_disp": "STD(REG(c, 20).resid, 20) / (c + 1)",
+    "feat_afrg_rg": "TSRANK((h - l) / (dc + 1), 60)",
+    "f13_0317": (
+        "((MAX(h, 9) + MIN(l, 9)) / 2 - (MAX(h, 26) + MIN(l, 26)) / 2) / "
+        "(c + 1)"
+    ),
+    "feat_qtfm_at": "((h - l) / (REF(c, 1) + 1)) * SIGN(DELTA(c, 5))",
+    "f13_0233": "(h - EMA_SPAN(c, 13)) / (c + 1)",
+    "feat_abnr_ab": "(o / (dc + 1) - 1) - (c / (o + 1) - 1)",
+    "f13_0310": "(h - MAX2(o, c) - l + MIN2(o, c)) / (dc + 1)",
+    "f13_0698": (
+        "MEAN((c - MEAN(c, 6)) / (MEAN(c, 6) + 1) - "
+        "REF((c - MEAN(c, 6)) / (MEAN(c, 6) + 1), 18), 20)"
+    ),
+    "f13_0502": (
+        "SQRT(MAX2((SUM(IF(ret < 0, POWER(ret, 2), 0), 20) / "
+        "(SUM(IF(ret < 0, 1, 0), 20) + 1)) - "
+        "POWER((SUM(IF(ret < 0, ret, 0), 20) / "
+        "(SUM(IF(ret < 0, 1, 0), 20) + 1)), 2), 0))"
+    ),
+    "f13_1245": "R(1 / (pb + 1)) + R(roe)",
 }
 
 
