@@ -627,11 +627,13 @@ def build_factor_dictionary_snapshot(
             vals = np.full(out_len, np.nan, dtype=np.float64)
             good = idx_arr >= 0
             vals[good] = arr[idx_arr[good]]
-            col_data[c] = vals
+            # Official factor columns are stored as float32; match its schema
+            # and avoid spurious 1e-5 ``exact`` mismatches on large magnitudes.
+            col_data[c] = vals.astype(np.float32)
         elif c in base_part.columns:
             col_data[c] = base_part[c].to_numpy()
         else:
-            col_data[c] = np.full(out_len, np.nan, dtype=np.float64)
+            col_data[c] = np.full(out_len, np.nan, dtype=np.float32)
     out = pd.DataFrame(col_data)[fd_cols]
     out_path = None
     if write:

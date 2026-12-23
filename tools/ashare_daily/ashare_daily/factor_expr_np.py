@@ -77,9 +77,10 @@ def _stable_pair_rolling(
 
     The one-pass prefix-sum formula can cancel catastrophically when a short
     window has very small variance relative to its level (e.g. short-window
-    correlations of cross-sectional ranks).  Pandas' Cython rolling kernels
-    centre each window before accumulating moments, matching the official
-    QuantDB engine.
+    correlations of cross-sectional ranks).  The pandas Cython rolling kernel
+    centres each window before accumulating moments and matches the official
+    QuantDB engine's numeric tie behaviour; only 512 columns are materialised
+    at a time to bound peak memory.
     """
     import pandas as pd
 
@@ -87,7 +88,7 @@ def _stable_pair_rolling(
     out = np.full((t, n), np.nan, dtype=np.float64)
     if w <= 1 or t < w:
         return out
-    chunk = 512
+    chunk = max(32, min(512, int(2_000_000 / max(1, t))))
     for c0 in range(0, n, chunk):
         c1 = min(c0 + chunk, n)
         xp = pd.DataFrame(x[:, c0:c1])
@@ -105,13 +106,111 @@ def _stable_pair_rolling(
         wc = cnt[w:] - cnt[:-w]
         ok = wc >= min_periods
         if mode == "corr":
-            # Official engine emits 0 for enough observations with zero variance.
             vals = np.where(np.isfinite(vals), vals, 0.0)
         else:
             ok &= (wc - ddof) > 0
             vals = np.where(np.isfinite(vals), vals, 0.0)
         vals = np.where(ok, vals, np.nan)
         out[w - 1 :, c0:c1] = vals
+    return out
+
+
+def _rolling_std(
+    x: np.ndarray, w: int, *, min_periods: int, ddof: int = 1
+) -> np.ndarray:
+    """Rolling std via pandas' Cython kernel (bounded temporary columns)."""
+    import pandas as pd
+
+    x = np.asarray(x, dtype=np.float64)
+    t, n = x.shape
+    out = np.full((t, n), np.nan, dtype=np.float64)
+    if w <= 1 or t < w:
+        return out
+    chunk = max(32, min(512, int(2_000_000 / max(1, t))))
+    for c0 in range(0, n, chunk):
+        c1 = min(c0 + chunk, n)
+        out[:, c0:c1] = (
+            pd.DataFrame(x[:, c0:c1])
+            .rolling(w, min_periods=min_periods)
+            .std(ddof=ddof)
+            .to_numpy(dtype=np.float64)
+        )
+    return out
+
+
+def _prefix_rolling_sum(x: np.ndarray, w: int, *, min_periods: int) -> np.ndarray:
+    """Chunked prefix-sum calendar rolling sum (NaNs skipped)."""
+    x = np.asarray(x, dtype=np.float64)
+    t, n = x.shape
+    out = np.full((t, n), np.nan, dtype=np.float64)
+    if w <= 0 or t < w:
+        return out
+    chunk = 512
+    end_s = slice(w, t + 1)
+    start_s = slice(0, t + 1 - w)
+    out_s = slice(w - 1, t)
+    for c0 in range(0, n, chunk):
+        c1 = min(c0 + chunk, n)
+        xc = x[:, c0:c1]
+        valid = np.isfinite(xc)
+        cnt = np.empty((t + 1, c1 - c0), dtype=np.float64)
+        cnt[0] = 0.0
+        np.cumsum(valid, axis=0, dtype=np.float64, out=cnt[1:])
+        wc = cnt[end_s] - cnt[start_s]
+        xa = np.where(valid, xc, 0.0)
+        px = np.empty((t + 1, c1 - c0), dtype=np.float64)
+        px[0] = 0.0
+        np.cumsum(xa, axis=0, dtype=np.float64, out=px[1:])
+        sx = px[end_s] - px[start_s]
+        out[out_s, c0:c1] = np.where(wc >= min_periods, sx, np.nan)
+    return out
+
+
+def _kahan_rolling_sum(
+    x: np.ndarray, w: int, *, min_periods: int, mean: bool = False
+) -> np.ndarray:
+    """Compensated (Kahan) rolling sum/mean over calendar rows, NaNs skipped.
+
+    Prefix-sum subtraction accumulates cancellation on long panels; a
+    compensated rolling add/remove keeps only O(n_symbols) state and makes
+    near-tie comparisons such as ``c > MEAN(c, 20)`` reproducible.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    t, n = x.shape
+    out = np.full((t, n), np.nan, dtype=np.float64)
+    if w <= 0 or t < w:
+        return out
+    total = np.zeros(n, dtype=np.float64)
+    comp = np.zeros(n, dtype=np.float64)
+    cnt = np.zeros(n, dtype=np.int64)
+
+    def _accumulate(vals: np.ndarray, mask: np.ndarray) -> None:
+        if not mask.any():
+            return
+        y = vals[mask] - comp[mask]
+        tsum = total[mask] + y
+        comp[mask] = (tsum - total[mask]) - y
+        total[mask] = tsum
+
+    for i in range(t):
+        if i >= w:
+            old = x[i - w]
+            m = np.isfinite(old)
+            if m.any():
+                _accumulate(-old, m)
+                cnt[m] -= 1
+        cur = x[i]
+        m = np.isfinite(cur)
+        if m.any():
+            _accumulate(cur, m)
+            cnt[m] += 1
+        if i >= w - 1:
+            ok = cnt >= min_periods
+            if ok.any():
+                if mean:
+                    out[i, ok] = total[ok] / cnt[ok].astype(np.float64)
+                else:
+                    out[i, ok] = total[ok]
     return out
 
 
@@ -139,95 +238,12 @@ def _cumsum_rolling(
             x, np.asarray(y, dtype=np.float64), w, mode, min_periods=mp, ddof=ddof
         )
     if mode == "std":
-        import pandas as pd
-
-        chunk = 512
-        for c0 in range(0, n, chunk):
-            c1 = min(c0 + chunk, n)
-            vals = (
-                pd.DataFrame(x[:, c0:c1])
-                .rolling(w, min_periods=mp)
-                .std(ddof=ddof)
-                .to_numpy(dtype=np.float64)
-            )
-            out[:, c0:c1] = vals
-        return out
-    chunk = 512
-    end_s = slice(w, t + 1)
-    start_s = slice(0, t + 1 - w)
-    out_s = slice(w - 1, t)
-    for c0 in range(0, n, chunk):
-        c1 = min(c0 + chunk, n)
-        xc = x[:, c0:c1].astype(np.float64, copy=False)
-        valid = np.isfinite(xc)
-        if y is not None:
-            yc = y[:, c0:c1].astype(np.float64, copy=False)
-            valid &= np.isfinite(yc)
-        cnt = np.empty((t + 1, c1 - c0), dtype=np.float64)
-        cnt[0] = 0.0
-        np.cumsum(valid, axis=0, dtype=np.float64, out=cnt[1:])
-        wc = cnt[end_s] - cnt[start_s]
-        ok = wc >= mp
-        xa = np.where(valid, xc, 0.0)
-        px = np.empty((t + 1, c1 - c0), dtype=np.float64)
-        px[0] = 0.0
-        np.cumsum(xa, axis=0, out=px[1:])
-        sx = px[end_s] - px[start_s]
-        if mode == "sum":
-            vals = sx
-        elif mode == "mean":
-            with np.errstate(divide="ignore", invalid="ignore"):
-                vals = np.where(wc > 0, sx / wc, np.nan)
-        elif mode == "std":
-            px2 = np.empty_like(px)
-            px2[0] = 0.0
-            np.cumsum(xa * xa, axis=0, out=px2[1:])
-            sxx = px2[end_s] - px2[start_s]
-            den = wc - ddof
-            with np.errstate(divide="ignore", invalid="ignore"):
-                vals = np.sqrt(np.maximum((sxx - sx * sx / wc) / den, 0.0))
-            ok &= den > 0
-        else:
-            ya = np.where(valid, yc, 0.0)
-            py = np.empty_like(px)
-            py[0] = 0.0
-            np.cumsum(ya, axis=0, out=py[1:])
-            sy = py[end_s] - py[start_s]
-            if mode == "cov":
-                pxy = np.empty_like(px)
-                pxy[0] = 0.0
-                np.cumsum(xa * ya, axis=0, out=pxy[1:])
-                sxy = pxy[end_s] - pxy[start_s]
-                den = wc - ddof
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    vals = (sxy - sx * sy / wc) / den
-                ok &= den > 0
-            else:
-                pxy = np.empty_like(px)
-                pxy[0] = 0.0
-                np.cumsum(xa * ya, axis=0, out=pxy[1:])
-                px2 = np.empty_like(px)
-                px2[0] = 0.0
-                np.cumsum(xa * xa, axis=0, out=px2[1:])
-                py2 = np.empty_like(px)
-                py2[0] = 0.0
-                np.cumsum(ya * ya, axis=0, out=py2[1:])
-                sxy = pxy[end_s] - pxy[start_s]
-                sxx = px2[end_s] - px2[start_s]
-                syy = py2[end_s] - py2[start_s]
-                vx = sxx - sx * sx / wc
-                vy = syy - sy * sy / wc
-                cxy = sxy - sx * sy / wc
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    vals = cxy / np.sqrt(np.maximum(vx * vy, 0.0))
-                # Official engine emits 0 when a window with enough observations
-                # has zero variance (undefined Pearson correlation); windows with
-                # too few observations / absent rows remain NaN below.
-                vals = np.where(np.isfinite(vals), vals, 0.0)
-                ok &= (wc - ddof) > 0
-        vals = np.where(ok, vals, np.nan)
-        out[out_s, c0:c1] = vals.astype(np.float64)
-    return out
+        return _rolling_std(x, w, min_periods=mp, ddof=ddof)
+    if mode == "sum":
+        return _prefix_rolling_sum(x, w, min_periods=mp)
+    if mode == "mean":
+        return _kahan_rolling_sum(x, w, min_periods=mp, mean=True)
+    raise ValueError(f"unsupported rolling mode: {mode}")
 
 
 def _pd_rolling(x: np.ndarray, w: int, kind: str, *, min_periods: int, q: float | None = None) -> np.ndarray:
@@ -887,23 +903,14 @@ class FactorEvaluatorNP:
                 _win(args[3]),
             )
             hl = (high - low).astype(np.float64)
-            # MASS evaluates nested EWM on the filled pandas panels, then
-            # discards rows where the raw high/low observation is missing.
-            import pandas as pd
-
-            hl_df = pd.DataFrame(hl)
-            e1 = (
-                hl_df.ewm(alpha=2.0 / (n1 + 1.0), adjust=False, ignore_na=False)
-                .mean()
-                .to_numpy(dtype=np.float64)
-            )
-            e2 = (
-                pd.DataFrame(e1)
-                .ewm(alpha=2.0 / (n1 + 1.0), adjust=False, ignore_na=False)
-                .mean()
-                .to_numpy(dtype=np.float64)
-            )
-            ratio = np.where(np.isfinite(hl), e1 / (e2 + 1e-12), np.nan).astype(np.float64)
+            # Nested EWM on the filled series, then discard rows where the raw
+            # high/low observation is missing.
+            alpha = 2.0 / (n1 + 1.0)
+            e1 = _obs_ewm(hl, alpha)
+            e2 = _obs_ewm(e1, alpha)
+            ratio = np.where(
+                np.isfinite(hl), e1 / (e2 + 1e-12), np.nan
+            ).astype(np.float64)
             return _cumsum_rolling(ratio, n2, "sum", min_periods=_mp(n2))
         if f == "aroonup":
             x = np.asarray(args[0], dtype=np.float64)
@@ -1045,16 +1052,49 @@ class _RegNP:
 
 
 def _obs_ewm(x: np.ndarray, alpha: float) -> np.ndarray:
-    """Pandas-compatible EWM (adjust=False, ignore_na=False)."""
-    import pandas as pd
+    """Pandas-compatible EWM (adjust=False, ignore_na=False) in pure NumPy.
 
+    Missing rows still advance the recursive state; when a new valid value
+    arrives after a gap the stored weight is discounted by ``(1-alpha)**gap``
+    before the update, matching ``pandas.Series.ewm(ignore_na=False)``.
+    """
     x = np.asarray(x, dtype=np.float64)
-    return (
-        pd.DataFrame(x)
-        .ewm(alpha=float(alpha), adjust=False, ignore_na=False)
-        .mean()
-        .to_numpy(dtype=np.float64)
-    )
+    t, cols = x.shape
+    out = np.full((t, cols), np.nan, dtype=np.float64)
+    if t == 0:
+        return out
+    avg = np.full(cols, np.nan, dtype=np.float64)
+    wt = np.ones(cols, dtype=np.float64)
+    started = np.zeros(cols, dtype=bool)
+    a = float(alpha)
+    decay = 1.0 - a
+    cur = x[0]
+    valid = ~np.isnan(cur)
+    if valid.any():
+        avg[valid] = cur[valid]
+        started[valid] = True
+    out[0] = np.where(started, avg, np.nan)
+    for i in range(1, t):
+        cur = x[i]
+        valid = ~np.isnan(cur)
+        if started.any():
+            wt[started] *= decay
+            upd = started & valid
+            if upd.any():
+                idx = np.flatnonzero(upd)
+                neq_idx = idx[avg[idx] != cur[idx]]
+                if len(neq_idx):
+                    avg[neq_idx] = (
+                        wt[neq_idx] * avg[neq_idx] + a * cur[neq_idx]
+                    ) / (wt[neq_idx] + a)
+                wt[idx] = 1.0
+        first = ~started & valid
+        if first.any():
+            avg[first] = cur[first]
+            wt[first] = 1.0
+            started[first] = True
+        out[i] = np.where(started, avg, np.nan)
+    return out
 
 
 _CACHEABLE = {
