@@ -153,3 +153,34 @@ python tools/ashare_daily/validate_factor_dictionary_multiday.py \
 本轮后四日总体（340 列）：平均 exact **0.8142**、平均 abs<0.005 **0.9623**、exact≥99% 列 **251**、abs<0.005≥99% 列 **310**。
 
 注意：多日工具固定使用 end=20261218 的 900 日面板；对含 `IF(..., 0)` 等会把早期无数据标的填成 0 的 Z/R 列，早期日期的官方快照 universe 未包含之后才上市/进入面板的标的，因此会出现“最新日 18 完全一致、早期日略偏”的面板前视偏差（如 `feat_tsnt_ts`、`feat_rev_freq_opt`、`feat_surge_volatility` 在 20261218 单日 correlation=1、应视为已对齐）。
+
+## 10. 2026-12-23 第五轮之后：根因修复与最终多日结果
+
+在第四轮 `+1` 基础上，继续按 20261215~18 四日官方快照逐项反推并修复了五个共性根因，单日 20261218 与四日合并指标均显著提升：
+
+1. **`vwap` 零成交量日为 NaN**：`amount / volume` 在停牌/零成交日应为 NaN（不再用 `volume+1e-12` 得到 `vwap=0`）；面板构建与旧缓存读取都按 `volume>0` 屏蔽。修复后 `Alpha191_036/064/074/090`、`feat_wq_a050`、`feat_snr_l3` 等大量依赖 `R(vwap)` / `CORR(...,vwap)` 的列跨日显著对齐。
+2. **`A` 实为原始成交额（万元，未 ×10000）**：Qlib/V5 DSL 中 `A` 与 V5 字典原始 `amount` 同量纲；此前 ×10000 会使公式中的隐藏 `+1` 常数失效并改变 `LOG(A+1)`、`COV(..., A/(adv20+1))` 等口径。改为原始 `amount` 并把 `adv20` 改为同一量纲的 20 日均额（`min_periods=11`）后，`feat_auto_ap`、`feat_liq_beta_amt`、`f13_0539`、`feat_lead_lag_va/_ma21`、`f13_1202`、`feat_aevl_ae` 等达到四日 exact/abs 100%；`Alpha101_039` exact 大幅提升。
+3. **V5 文献把官方 `+1` 渲染为 `1e-12`（扩大修复）**：在 `A` 口径修正后，将剩余 V5 公式中的 `1e-12` 按原始 `+1` 恢复，新增/修正 `feat_vol_valley_ma21`、`feat_dstd_amt_ma21`、`feat_emmt_em`、`feat_jason_o(_ma21)`、`feat_aevl_vl`、`f13_0669`、`feat_mesf_sf`、`feat_sm_s20_share`、`feat_va_mmd`、`f13_1202` 等列，多数达到四日 exact/abs 100%。
+4. **`QTL` 的最小观测数应为 `floor(w/2)+1`**（与其它 rolling 算子一致，而非要求满窗 `w`）。修复后 `feat_tail_risk`、`feat_patv_kurt`、`feat_dftb_fl` 四日完全精确，`feat_med_mean_skew_ma21` 显著改善。
+5. **`CORR` 零方差窗口返回 0（仅窗口有效样本数达到最小观测数时）**：当滚动窗口有效样本数满足 `min_periods` 但方差为 0，官方返回 0 而非 NaN；样本不足/未上市仍保持 NaN。修复后 `alpha191_005` 四日 1.0，`feat_nnet_comove`、`feat_pcmq_mq`、`feat_tvnn_beta_drift`、`feat_mk_amt_ac`、`feat_adgg_gg`、`feat_stcm_sc` 等大量列精确度跃升。
+
+本轮后四日合并结果（`tools/ashare_daily/validate_factor_dictionary_multiday.py`，20261215..18）：
+
+| 指标 | 第四轮后 | 本轮后 |
+|---|---:|---:|
+| 340 列平均 exact | 0.8142 | **0.9353** |
+| 340 列平均 abs<0.005 | 0.9623 | **0.9843** |
+| 平均 exact≥99% 列数 | 251 | **295** |
+| 平均 abs<0.005≥99% 列数 | 310 | **329** |
+
+最新交易日 **20261218 单日**（`validate_factor_dictionary.py`，重建快照 `dt=20261218`）：
+
+| 指标 | 第四轮单日 | 本轮后单日 |
+|---|---:|---:|
+| 340 公式列平均 exact | 0.8199 | **0.9416** |
+| 340 公式列平均 abs<0.005 | 0.9723 | **0.9967** |
+| exact≥99% 列数 | 257 | **304** |
+| abs<0.005≥99% 列数 | 316 | **335** |
+| 230 基础列 | 全对齐 | **全对齐** |
+
+20261218 单日剩余 `abs<0.005<0.99` 的列仅 5 列：`feat_wq_a045`（20 日窗口退化相关导致排序噪声）、`feat_vol_ac1_b3`、`feat_wq_a015`、`feat_wq_a066`、`Alpha191_064`。多日指标中仍偏低的若干 Z/R 类列（如 `feat_tsnt_ts`、`feat_rev_freq_opt(_ma21)`、`feat_surge_volatility`、`feat_ieph_ie`、`feat_vol_ridge_cnt`）在 20261218 单日已接近/完全对齐，早期日期偏低主要来自官方历史快照的截面 universe/滚动尾迹差异；后续继续沿用最新交易日校准口径。

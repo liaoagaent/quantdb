@@ -151,6 +151,10 @@ def _cumsum_rolling(
                 cxy = sxy - sx * sy / wc
                 with np.errstate(divide="ignore", invalid="ignore"):
                     vals = cxy / np.sqrt(np.maximum(vx * vy, 0.0))
+                # Official engine emits 0 when a window with enough observations
+                # has zero variance (undefined Pearson correlation); windows with
+                # too few observations / absent rows remain NaN below.
+                vals = np.where(np.isfinite(vals), vals, 0.0)
                 ok &= (wc - ddof) > 0
         vals = np.where(ok, vals, np.nan)
         out[out_s, c0:c1] = vals.astype(np.float64)
@@ -670,7 +674,9 @@ class FactorEvaluatorNP:
             x = np.asarray(args[0], dtype=np.float64)
             w = _win(args[1])
             q = float(args[2])
-            return _pd_rolling(x, w, "quantile", min_periods=w, q=q)
+            # Official QTL uses the same floor(w/2)+1 minimum observations as
+            # the other rolling operators (not a full-window requirement).
+            return _pd_rolling(x, w, "quantile", min_periods=_mp(w), q=q)
         if f == "reg":
             return self._reg(np.asarray(args[0], dtype=np.float64), _win(args[1]))
         if f == "resi":

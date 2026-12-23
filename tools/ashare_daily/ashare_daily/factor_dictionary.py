@@ -145,7 +145,11 @@ def load_panel(
             index=idx, columns=cols
         )
         adj = W["close"] / rawc
-        vwap = (W["amount"] * 10000.0 * adj / (W["volume"] + 1e-12)).astype(np.float64)
+        # amount/volume is undefined on suspended (zero-volume) days; keep NaN so
+        # cross-sectional ranks / rolling statistics skip them like the official engine.
+        vwap = (
+            W["amount"] * 10000.0 * adj / W["volume"].where(W["volume"] > 0)
+        ).astype(np.float64)
         # valuation fields
         val_glob = _dq(root / "5_technical_derived" / "valuation" / "dt=*" / "data.parquet")
         val = con.execute(
@@ -210,6 +214,8 @@ def load_base_variables(panel_npz: str | Path) -> tuple[dict[str, np.ndarray], l
         return np.asarray(d[k], dtype=np.float64)
     o, h, l, c = M("W_open"), M("W_high"), M("W_low"), M("W_close")
     v, amt, vwap = M("W_volume"), M("W_amount"), M("W_vwap")
+    # Legacy panel caches stored vwap=0 on zero-volume days; treat as undefined.
+    vwap = np.where(v > 0, vwap, np.nan).astype(np.float64)
     V = {k: M("V_" + k) for k in VALUATION_FIELDS}
     dc = obs_shift(c, 1)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -225,10 +231,12 @@ def load_base_variables(panel_npz: str | Path) -> tuple[dict[str, np.ndarray], l
     b_c = b2(b_close)
     b_o = b2(b_open)
     b_ret = (b_c / obs_shift(b_c, 1) - 1.0).astype(np.float64)
-    A = (amt * 10000.0).astype(np.float64)
+    # ``A`` in the V5 formula DSL is the raw amount column in 万元 (not yuan);
+    # additive hidden "+1" constants in formulas are calibrated on this scale.
+    A = amt.astype(np.float64)
     turn = v / np.where(V["circulating_capital"] > 0, V["circulating_capital"], np.nan)
     roe = V["net_profit_ttm"] / np.where(V["equity"] != 0, V["equity"], np.nan) * 100.0
-    adv20 = _cumsum_rolling((amt * 10000.0).astype(np.float64), 20, "mean", min_periods=20)
+    adv20 = _cumsum_rolling(amt.astype(np.float64), 20, "mean", min_periods=11)
     variables = {
         "o": o, "h": h, "l": l, "c": c, "v": v,
         "open": o, "high": h, "low": l, "close": c, "volume": v,
@@ -268,175 +276,240 @@ def base_columns() -> list[str]:
 
 
 COLUMN_FORMULA_OVERRIDES: dict[str, str] = {
-    "gtja_023": (
-        "SMA(IF(CLOSE>DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1) / ("
-        "SMA(IF(CLOSE>DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1) + "
-        "SMA(IF(CLOSE<=DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1))*100"
-    ),
-    # Verified against official snapshot dt=20261218: these columns were
-    # computed without the extra skew/kurtosis or std^3 normalization terms
-    # present in the V5 dictionary formula text.
-    "feat_asrf_01": "-1 * STD(ret, 60)",
-    "feat_noise_skew": "Z(MEAN(POWER(ret - bench_ret, 3), 60))",
-    "feat_noise_skew_ma21": "MEAN(Z(MEAN(POWER(ret - bench_ret, 3), 60)), 21)",
-    # QuantDB official snapshot values effectively omit the final /STD(ret,20)
-    # (matches 99.96% within 5e-3 vs 84.7% for the documented formula).
-    "feat_pidx_pi": "ABS(MIN2(MEAN(ret, 20), 0))",
-    # Official values drop the daily /MEAN(turn,20) denominator from the V5 text.
-    "feat_attn_abn_ret_ma21": (
-        "MEAN(ABS(c / (REF(c, 5) + 1e-12) - 1) * turn, 21)"
-    ),
-    # Multi-date validation (official 20261215..20261218): the V5 text carries
-    # extra normalization/denominator terms not present in the official factor
-    # engine outputs.  Candidates below were re-scored on all four snapshots.
-    "feat_hivol_ret_std21": (
-        "MEAN(IF(STD(ret, 5) > MEAN(STD(ret, 5), 21), ret, 0), 21)"
-    ),
-    "feat_ratf_rf": "R(-MEAN(turn, 20))",
-    "feat_gbsk_sk": "Z(STD(ret, 120)) + Z(turn)",
-    "feat_diff_beta3": (
-        "CORR(DELTA(log_vol, 1), ret, 60) * STD(ret, 60)"
-    ),
-    "feat_auto_ap": (
-        "Z(DELTA(LOG(mv + 1e-12), 20) - "
-        "DELTA(LOG(MEAN(A + 1e-12, 20)), 20))"
-    ),
-    "feat_amt_attn_diff": (
-        "(Z(1e12 * MEAN(ABS(ret) / (A + 1e-12), 20)) + "
-        "Z(CORR(REF(A, 1), ret, 20)) + "
-        "Z(-ABS(DELTA(c, 20)) / (STD(DELTA(c, 1), 20) + 1e-12))) / 3"
-    ),
-    # 2026-12-23 second multi-day round: V5 text carries extra /STD or /SUM
-    # normalization inside Z/R that the official engine omits.
-    "feat_hgat_tech": (
-        "(Z(MEAN(ret, 20)) + Z(-STD(ret, 20)) + Z(-turn) + Z(-LOG(mv))) / 4"
-    ),
-    "feat_arow_bw": (
-        "R(SUM(ret, 20) * IF(STD(ret, 20) < MEAN(STD(ret, 20), 60), 1, -1))"
-    ),
-    "feat_dfm_nl_score": (
-        "R(SIGN(MEAN(ret, 20)) * POWER(ABS(MEAN(ret, 20)), 2)) * "
-        "R(MAX(v, 20) / (SUM(v, 20) + 1e-12))"
-    ),
-    "feat_med_mean_skew_ma21": (
-        "MEAN(Z(QTL(ret, 60, 0.5) - MEAN(ret, 60)), 21)"
-    ),
-    "feat_aevl_ae": (
-        "R(SUM(ret, 20)) * R(MEAN(A, 5) / (MEAN(A, 20) + 1e-12))"
-    ),
-    "f13_0534": (
-        "SQRT(DECAY(POWER(((ret - MEAN(ret, 20)) - "
-        "(COV(ret, bench_ret, 20) / (STD(bench_ret, 20) + 1e-12)) * "
-        "(bench_ret - MEAN(bench_ret, 20))), 2), 20))"
-    ),
-    "feat_liq_beta_amt": "COV(ABS(ret), A / (adv20 + 1e-12), 60)",
-    # 2026-12-23 third-round follow-up: official implementation keeps the
-    # original "+1" smoothing constants from the factor library; the V5 field
-    # text had rendered them as "+1e-12".
+    # Official QuantDB factor engine keeps the original "+1" numerical
+    # smoothing constants.  The generated V5 dictionary text rendered those
+    # constants as "+1e-12"; restoring "+1" (and the raw-amount unit for A)
+    # aligns the multi-date snapshots below.
     "JQ110_ARBR": (
-        "AR($open,$close,$high,$low,20) / "
-        "(BR($open,$close,$high,$low,20) + 1)"
+        "AR($open,$close,$high,$low,20) / (BR($open,$close,$high,$low,20) + 1)"
     ),
-    "feat_ieph_ie": (
-        "Z((SUM(IF(ret > STD(ret, 60), 1, 0), 60) - "
-        "SUM(IF(ret < -1 * STD(ret, 60), 1, 0), 60)) / "
-        "(SUM(IF(ABS(ret) > STD(ret, 60), 1, 0), 60) + 1))"
-    ),
-    "feat_loser_pretom": (
-        "R(-MEAN(ret, 20)) * ((MAX(h, 240) - c) / (MAX(h, 240) + 1))"
-    ),
-    "feat_dspo_sr": "Z((h - l) / (dc + 1) * SIGN(MEAN(ret, 20)))",
-    "feat_yunyue_cai_ma21": (
-        "MEAN(Z(R(c / (REF(c, 20) + 1) - 1) + "
-        "R(v / (MEAN(v, 20) + 1))) * "
-        "SIGN(c / (REF(c, 20) + 1) - 1), 21)"
-    ),
-    "feat_rvsb_rv": "STD(R(c / (REF(c, 20) + 1) - 1), 20)",
-    "feat_pkir_pk": "Z(c / (REF(c, 240) + 1) - 1) - Z(STD(ret, 60))",
-    "feat_cmic_cl": (
-        "R((h - l) / (dc + 1)) * R(v / (MEAN(v, 20) + 1))"
-    ),
-    "feat_esg_ddrec": (
-        "R((c - MIN(c, 60)) / (MAX(c, 252) - MIN(c, 252) + 1))"
-    ),
-    "feat_hml_ratio_ma21": (
-        "MEAN((c - MIN(l, 60)) / (MAX(h, 60) - MIN(l, 60) + 1) * "
-        "v / (MEAN(v, 60) + 1e-12), 21)"
-    ),
-    "feat_eifa_01": (
-        "(R(c / (REF(c, 20) + 1) - 1) + R(turn) - "
-        "R(c / (REF(c, 5) + 1) - 1)) / 3"
-    ),
-    "feat_lg_mix": (
-        "Z(R(c / (REF(c, 20) + 1) - 1) - "
-        "R(c / (REF(c, 5) + 1) - 1) - R(STD(ret, 20)))"
-    ),
-    "a158_RSV30": (
-        "(c - MIN(l, 30)) / (MAX(h, 30) - MIN(l, 30) + 1)"
-    ),
-    "a158_RSV60": (
-        "(c - MIN(l, 60)) / (MAX(h, 60) - MIN(l, 60) + 1)"
-    ),
-    "f13_0291": "MEAN((c - o) / (h - l + 1), 20)",
-    "f13_0550": (
-        "SUM(v * (c - o) / (h - l + 1), 20) / (SUM(v, 20) + 1)"
-    ),
-    "f13_0439": (
-        "EMA_SPAN(100 * SUM(MAX2(c - MEAN(c, 20), 0), 20) / "
-        "(SUM(MAX2(c - MEAN(c, 20), 0), 20) + "
-        "SUM(MAX2(MEAN(c, 20) - c, 0), 20) + 1), 6)"
-    ),
-    "f13_0667": (
-        "SUM(IF(v < REF(v, 1), (c - REF(c, 1)) / (c + 1), 0), 144)"
-    ),
-    "f13_0670": (
-        "SUM(IF(v > REF(v, 1), (c - REF(c, 1)) / (c + 1), 0), 240)"
-    ),
-    # Remaining V5 formulas that also had 1e-12 placeholders where the
-    # official engine actually uses "+1" (verified on 20261215..18).
     "JQ110_ROC_120": "($close-Ref($close,120))/(Ref($close,120)+1)",
-    "f13_0350": (
-        "(ABS(o - MEAN(c, 20)) + ABS(h - MEAN(c, 20)) + "
-        "ABS(l - MEAN(c, 20)) + ABS(c - MEAN(c, 20))) / (MEAN(c, 20) + 1)"
+    "JQ110_VROC_06": "($volume-Ref($volume,6))/(Ref($volume,6)+1)",
+    "VOLUME11": "Ref($volume, 11) / ($volume + 1)",
+    "VOLUME13": "Ref($volume, 13) / ($volume + 1)",
+    "VOLUME14": "Ref($volume, 14) / ($volume + 1)",
+    "VOLUME15": "Ref($volume, 15) / ($volume + 1)",
+    "VOLUME16": "Ref($volume, 16) / ($volume + 1)",
+    "VOLUME17": "Ref($volume, 17) / ($volume + 1)",
+    "VOLUME18": "Ref($volume, 18) / ($volume + 1)",
+    "VOLUME19": "Ref($volume, 19) / ($volume + 1)",
+    "VOLUME20": "Ref($volume, 20) / ($volume + 1)",
+    "VOLUME21": "Ref($volume, 21) / ($volume + 1)",
+    "VOLUME22": "Ref($volume, 22) / ($volume + 1)",
+    "VOLUME23": "Ref($volume, 23) / ($volume + 1)",
+    "VOLUME24": "Ref($volume, 24) / ($volume + 1)",
+    "VOLUME25": "Ref($volume, 25) / ($volume + 1)",
+    "VOLUME27": "Ref($volume, 27) / ($volume + 1)",
+    "VOLUME29": "Ref($volume, 29) / ($volume + 1)",
+    "VOLUME30": "Ref($volume, 30) / ($volume + 1)",
+    "VOLUME31": "Ref($volume, 31) / ($volume + 1)",
+    "VOLUME33": "Ref($volume, 33) / ($volume + 1)",
+    "VOLUME35": "Ref($volume, 35) / ($volume + 1)",
+    "VOLUME38": "Ref($volume, 38) / ($volume + 1)",
+    "VOLUME4": "Ref($volume, 4) / ($volume + 1)",
+    "VOLUME40": "Ref($volume, 40) / ($volume + 1)",
+    "VOLUME42": "Ref($volume, 42) / ($volume + 1)",
+    "VOLUME48": "Ref($volume, 48) / ($volume + 1)",
+    "VOLUME50": "Ref($volume, 50) / ($volume + 1)",
+    "VOLUME52": "Ref($volume, 52) / ($volume + 1)",
+    "VOLUME54": "Ref($volume, 54) / ($volume + 1)",
+    "VOLUME56": "Ref($volume, 56) / ($volume + 1)",
+    "VOLUME58": "Ref($volume, 58) / ($volume + 1)",
+    "VOLUME7": "Ref($volume, 7) / ($volume + 1)",
+    "VOLUME8": "Ref($volume, 8) / ($volume + 1)",
+    "VOLUME9": "Ref($volume, 9) / ($volume + 1)",
+    "a158_RSV30": "(c - MIN(l, 30)) / (MAX(h, 30) - MIN(l, 30) + 1)",
+    "a158_RSV60": "(c - MIN(l, 60)) / (MAX(h, 60) - MIN(l, 60) + 1)",
+    "a158_VMA10": "Mean($volume, 10)/($volume+1)",
+    "a158_VMA60": "Mean($volume, 60)/($volume+1)",
+    "a158_VSTD30": "Std($volume, 30)/($volume+1)",
+    "a158_VSTD60": "Std($volume, 60)/($volume+1)",
+    "a158_WVMA20": (
+        "Std(Abs($close/Ref($close, 1)-1)*$volume, 20)/(Mean(Abs($close/Ref($close, "
+        "1)-1)*$volume, 20)+1)"
     ),
-    "feat_stmm_st": "TSRANK(c / (REF(c, 60) + 1) - 1, 240)",
+    "a158_WVMA30": (
+        "Std(Abs($close/Ref($close, 1)-1)*$volume, 30)/(Mean(Abs($close/Ref($close, "
+        "1)-1)*$volume, 30)+1)"
+    ),
     "f13_0121": (
-        "((mv / (np_ttm + 1)) - REF(mv / (np_ttm + 1), 60)) / "
-        "(ABS(REF(mv / (np_ttm + 1), 60)) + 1)"
+        "((mv / (np_ttm + 1)) - REF(mv / (np_ttm + 1), 60)) / (ABS(REF(mv / (np_ttm + "
+        "1), 60)) + 1)"
+    ),
+    "f13_0233": "(h - EMA_SPAN(c, 13)) / (c + 1)",
+    "f13_0291": "MEAN((c - o) / (h - l + 1), 20)",
+    "f13_0310": "(h - MAX2(o, c) - l + MIN2(o, c)) / (dc + 1)",
+    "f13_0317": (
+        "((MAX(h, 9) + MIN(l, 9)) / 2 - (MAX(h, 26) + MIN(l, 26)) / 2) / (c + 1)"
+    ),
+    "f13_0350": (
+        "(ABS(o - MEAN(c, 20)) + ABS(h - MEAN(c, 20)) + ABS(l - MEAN(c, 20)) + ABS(c - "
+        "MEAN(c, 20))) / (MEAN(c, 20) + 1)"
     ),
     "f13_0394": (
-        "(EMA_SPAN(SUM(v * (2 * c - h - l) / (h - l + 1), 60), 12) - "
-        "EMA_SPAN(SUM(v * (2 * c - h - l) / (h - l + 1), 60), 26)) / "
-        "(SUM(v, 60) + 1)"
+        "(EMA_SPAN(SUM(v * (2 * c - h - l) / (h - l + 1), 60), 12) - EMA_SPAN(SUM(v * "
+        "(2 * c - h - l) / (h - l + 1), 60), 26)) / (SUM(v, 60) + 1)"
     ),
+    "f13_0439": (
+        "EMA_SPAN(100 * SUM(MAX2(c - MEAN(c, 20), 0), 20) / (SUM(MAX2(c - MEAN(c, 20), "
+        "0), 20) + SUM(MAX2(MEAN(c, 20) - c, 0), 20) + 1), 6)"
+    ),
+    "f13_0502": (
+        "SQRT(MAX2((SUM(IF(ret < 0, POWER(ret, 2), 0), 20) / (SUM(IF(ret < 0, 1, 0), "
+        "20) + 1)) - POWER((SUM(IF(ret < 0, ret, 0), 20) / (SUM(IF(ret < 0, 1, 0), 20) "
+        "+ 1)), 2), 0))"
+    ),
+    "f13_0534": (
+        "SQRT(DECAY(POWER(((ret - MEAN(ret, 20)) - (COV(ret, bench_ret, 20) / "
+        "(STD(bench_ret, 20) + 1)) * (bench_ret - MEAN(bench_ret, 20))), 2), 20))"
+    ),
+    "f13_0539": "MEAN(A, 20) / (STD(A, 20) + 1)",
+    "f13_0550": "SUM(v * (c - o) / (h - l + 1), 20) / (SUM(v, 20) + 1)",
+    "f13_0667": "SUM(IF(v < REF(v, 1), (c - REF(c, 1)) / (c + 1), 0), 144)",
+    "f13_0669": (
+        "(SUM(IF(c > REF(c, 1), A, 0), 40) + 0.5 * SUM(IF(AND(c >= REF(c, 1), c <= "
+        "REF(c, 1)), A, 0), 40)) / (SUM(IF(c < REF(c, 1), A, 0), 40) + 0.5 * "
+        "SUM(IF(AND(c >= REF(c, 1), c <= REF(c, 1)), A, 0), 40) + 1)"
+    ),
+    "f13_0670": "SUM(IF(v > REF(v, 1), (c - REF(c, 1)) / (c + 1), 0), 240)",
+    "f13_0698": (
+        "MEAN((c - MEAN(c, 6)) / (MEAN(c, 6) + 1) - REF((c - MEAN(c, 6)) / (MEAN(c, 6) "
+        "+ 1), 18), 20)"
+    ),
+    "f13_1202": (
+        "MEAN(ABS(ret) / (A + 1), 20) * (1 + (c - (h + l + c) / 3) / ((h + l + c) / 3 +"
+        " 1)) / (1 + STD(ret, 20))"
+    ),
+    "f13_1245": "R(1 / (pb + 1)) + R(roe)",
+    "feat_abnr_ab": "(o / (dc + 1) - 1) - (c / (o + 1) - 1)",
+    "feat_aevl_ae": (
+        "R(SUM(ret, 20) / (STD(ret, 20) + 1)) * R(MEAN(A, 5) / (MEAN(A, 20) + 1))"
+    ),
+    "feat_aevl_vl": "R(MEAN(A, 5) / (MEAN(A, 20) + 1)) * R(-CORR(c, v, 20))",
+    "feat_afrg_rg": "TSRANK((h - l) / (dc + 1), 60)",
+    "feat_alev_al": "R(-SUM(ret, 5)) * R(v / (MEAN(v, 20) + 1))",
+    "feat_amt_attn_diff": (
+        "(Z(1e12 * MEAN(ABS(ret) / (A + 1), 20)) + Z(CORR(REF(A, 1), ret, 20)) + "
+        "Z(-ABS(DELTA(c, 20)) / (SUM(ABS(DELTA(c, 1)), 20) + 1))) / 3"
+    ),
+    "feat_anar_disp": "STD(REG(c, 20).resid, 20) / (c + 1)",
+    "feat_arow_bw": (
+        "R(SUM(ret, 20) * IF(STD(ret, 20) < MEAN(STD(ret, 20), 60), 1, -1) / (STD(ret, "
+        "20) + 1))"
+    ),
+    "feat_asrf_01": (
+        "-1 * STD(ret, 60) * (1 + ABS(MEAN(POWER((ret - MEAN(ret, 60)) / (STD(ret, 60) "
+        "+ 1), 3), 60)) + MEAN(POWER((ret - MEAN(ret, 60)) / (STD(ret, 60) + 1), 4), "
+        "60))"
+    ),
+    "feat_attn_abn_ret_ma21": (
+        "MEAN(ABS(c / (REF(c, 5) + 1) - 1) * (turn / (MEAN(turn, 20) + 1)), 21)"
+    ),
+    "feat_auto_ap": "Z(DELTA(LOG(mv + 1), 20) - DELTA(MEAN(LOG(A + 1), 20), 20))",
+    "feat_cmic_cl": "R((h - l) / (dc + 1)) * R(v / (MEAN(v, 20) + 1))",
+    "feat_d1_dazzling_vol_rank": "R(STD(ret, 5) * (v / (MEAN(v, 20) + 1)))",
+    "feat_d2_dazzling_vol_std21": "R(STD(ret, 21) * (v / (MEAN(v, 21) + 1)))",
     "feat_day_rt_ai": "(c / (REF(c, 5) + 1) - 1) - (REF(c, 5) / (REF(c, 10) + 1) - 1)",
+    "feat_dfm_nl_score": (
+        "R(SIGN(MEAN(ret, 20)) * POWER(ABS(MEAN(ret, 20)), 2) / (STD(ret, 20) + 1)) * "
+        "R(MAX(v, 20) / (SUM(v, 20) + 1))"
+    ),
+    "feat_diff_beta3": (
+        "CORR(DELTA(log_vol, 1), ret, 60) * (STD(ret, 60) / (STD(DELTA(log_vol, 1), 60)"
+        " + 1))"
+    ),
+    "feat_dpls_dp": "R(Z(SUM(ret, 20)) + Z(v / (MEAN(v, 20) + 1)))",
+    "feat_dspo_sr": "Z((h - l) / (dc + 1) * SIGN(MEAN(ret, 20)))",
+    "feat_dstd_amt_ma21": "MEAN(Z(STD(A, 20) / (MEAN(A, 20) + 1)), 21)",
+    "feat_eifa_01": (
+        "(R(c / (REF(c, 20) + 1) - 1) + R(turn) - R(c / (REF(c, 5) + 1) - 1)) / 3"
+    ),
+    "feat_emmt_em": "Z(MEAN(A, 5) / (MEAN(A, 60) + 1) - 1)",
+    "feat_erupt_int_ma21": "MEAN(R(MAX(v / (MEAN(v, 20) + 1), 20)), 21)",
+    "feat_esg_ddrec": "R((c - MIN(c, 60)) / (MAX(c, 252) - MIN(c, 252) + 1))",
+    "feat_gbsk_sk": "Z(STD(ret, 120)) + Z(turn / (MEAN(turn, 120) + 1))",
+    "feat_hgat_tech": (
+        "(Z(MEAN(ret, 20) / (STD(ret, 60) + 1)) + Z(-STD(ret, 20)) + Z(-turn) + "
+        "Z(-LOG(mv))) / 4"
+    ),
+    "feat_hivol_ret_std21": (
+        "MEAN(IF(STD(ret, 5) > MEAN(STD(ret, 5), 21), ret, 0), 21) / (STD(ret, 21) + 1)"
+    ),
+    "feat_hml_ratio_ma21": (
+        "MEAN((c - MIN(l, 60)) / (MAX(h, 60) - MIN(l, 60) + 1) * v / (MEAN(v, 60) + "
+        "1e-12), 21)"
+    ),
+    "feat_ieph_ie": (
+        "Z((SUM(IF(ret > STD(ret, 60), 1, 0), 60) - SUM(IF(ret < -1 * STD(ret, 60), 1, "
+        "0), 60)) / (SUM(IF(ABS(ret) > STD(ret, 60), 1, 0), 60) + 1))"
+    ),
+    "feat_jason_o": (
+        "(A - (MEAN(A, 60) + COV(A, REF(A, 1), 60) / (POWER(STD(REF(A, 1), 60), 2) + 1)"
+        " * (REF(A, 1) - MEAN(A, 60)) + COV(A, DELTA(v, 1), 60) / (POWER(STD(DELTA(v, "
+        "1), 60), 2) + 1) * (DELTA(v, 1) - MEAN(DELTA(v, 1), 60)))) / (STD(A, 60) + 1)"
+    ),
+    "feat_jason_o_ma21": (
+        "MEAN((A - (MEAN(A, 60) + COV(A, REF(A, 1), 60) / (POWER(STD(REF(A, 1), 60), 2)"
+        " + 1) * (REF(A, 1) - MEAN(A, 60)) + COV(A, DELTA(v, 1), 60) / "
+        "(POWER(STD(DELTA(v, 1), 60), 2) + 1) * (DELTA(v, 1) - MEAN(DELTA(v, 1), 60))))"
+        " / (STD(A, 60) + 1), 21)"
+    ),
+    "feat_lg_mix": (
+        "Z(R(c / (REF(c, 20) + 1) - 1) - R(c / (REF(c, 5) + 1) - 1) - R(STD(ret, 20)))"
+    ),
+    "feat_liq_beta_amt": (
+        "COV(ABS(ret), A / (MEAN(A, 20) + 1), 60) / (STD(A / (MEAN(A, 20) + 1), 60) + "
+        "1)"
+    ),
+    "feat_loser_pretom": "R(-MEAN(ret, 20)) * ((MAX(h, 240) - c) / (MAX(h, 240) + 1))",
+    "feat_med_mean_skew_ma21": (
+        "MEAN(Z((QTL(ret, 60, 0.5) - MEAN(ret, 60)) / (STD(ret, 60) + 1)), 21)"
+    ),
+    "feat_mesf_sf": "R(SUM(IF(ret > 0, v, -v), 5) / (MEAN(A, 20) + 1))",
     "feat_mom_nonpretom": (
         "DELTA(c, 20) / (REF(c, 20) + 1) - DELTA(c, 6) / (REF(c, 6) + 1)"
     ),
-    "feat_twcr_cr": (
-        "R(DELTA(c, 5) / (REF(c, 5) + 1)) * R(TSRANK(log_vol, 240))"
+    "feat_nhtm_nh": "(R(turn) + R(v / (MEAN(v, 20) + 1))) / 2",
+    "feat_noise_skew": (
+        "Z(MEAN(POWER(ret - bench_ret, 3), 60) / (POWER(STD(ret - bench_ret, 60), 3) + "
+        "1))"
     ),
-    "feat_anar_disp": "STD(REG(c, 20).resid, 20) / (c + 1)",
-    "feat_afrg_rg": "TSRANK((h - l) / (dc + 1), 60)",
-    "f13_0317": (
-        "((MAX(h, 9) + MIN(l, 9)) / 2 - (MAX(h, 26) + MIN(l, 26)) / 2) / "
-        "(c + 1)"
+    "feat_noise_skew_ma21": (
+        "MEAN(Z(MEAN(POWER(ret - bench_ret, 3), 60) / (POWER(STD(ret - bench_ret, 60), "
+        "3) + 1)), 21)"
     ),
+    "feat_patv_mean": "Z(MEAN(v / (MEAN(v, 20) + 1), 20))",
+    "feat_patv_mean_ma21": "MEAN(Z(MEAN(v / (MEAN(v, 20) + 1), 20)), 21)",
+    "feat_pidx_pi": "ABS(MIN2(MEAN(ret, 20), 0)) / (STD(ret, 20) + 1)",
+    "feat_pkir_pk": "Z(c / (REF(c, 240) + 1) - 1) - Z(STD(ret, 60))",
+    "feat_prefer_sigma": "R(STD(ret, 20) * MEAN(v, 5) / (MEAN(v, 60) + 1))",
+    "feat_qtcn_tcn": "Z(DECAY((v / (MEAN(v, 20) + 1) - 1) * SIGN(ret), 20))",
     "feat_qtfm_at": "((h - l) / (REF(c, 1) + 1)) * SIGN(DELTA(c, 5))",
-    "f13_0233": "(h - EMA_SPAN(c, 13)) / (c + 1)",
-    "feat_abnr_ab": "(o / (dc + 1) - 1) - (c / (o + 1) - 1)",
-    "f13_0310": "(h - MAX2(o, c) - l + MIN2(o, c)) / (dc + 1)",
-    "f13_0698": (
-        "MEAN((c - MEAN(c, 6)) / (MEAN(c, 6) + 1) - "
-        "REF((c - MEAN(c, 6)) / (MEAN(c, 6) + 1), 18), 20)"
+    "feat_ratf_rf": "R(-MEAN(turn, 20) / (STD(ret, 20) + 1))",
+    "feat_rvsb_rv": "STD(R(c / (REF(c, 20) + 1) - 1), 20)",
+    "feat_sm_s20_share": "SUM(IF(A > QTL(A, 60, 0.8), A, 0), 20) / (SUM(A, 20) + 1)",
+    "feat_stmm_st": "TSRANK(c / (REF(c, 60) + 1) - 1, 240)",
+    "feat_trend_share_ma21": (
+        "MEAN(Z(MEAN(IF(ret > 0, v, 0), 20) / (MEAN(v, 20) + 1)), 21)"
     ),
-    "f13_0502": (
-        "SQRT(MAX2((SUM(IF(ret < 0, POWER(ret, 2), 0), 20) / "
-        "(SUM(IF(ret < 0, 1, 0), 20) + 1)) - "
-        "POWER((SUM(IF(ret < 0, ret, 0), 20) / "
-        "(SUM(IF(ret < 0, 1, 0), 20) + 1)), 2), 0))"
+    "feat_twcr_cr": "R(DELTA(c, 5) / (REF(c, 5) + 1)) * R(TSRANK(log_vol, 240))",
+    "feat_va_mmd": "ABS(v / (SUM(v, 20) + 1) - A / (SUM(A, 20) + 1))",
+    "feat_vol_bin_ent_proxy": "R(STD(v, 60) / (MEAN(v, 60) + 1))",
+    "feat_vol_inflect": "R(DELTA(MEAN(v, 5), 5) / (MEAN(v, 20) + 1))",
+    "feat_vol_valley_ma21": (
+        "MEAN(0.25 * (CORR(A / (MEAN(A, 20) + 1), v / (MEAN(v, 20) + 1), 20) + "
+        "TSRANK(STD(ret, 20), 250) + MEAN(IF(STD(ret, 20) > MEAN(STD(ret, 20), 60), "
+        "ret, 0), 20) + (h - l) / (MEAN(A, 20) / (MEAN(v, 20) + 1) + 1)), 21)"
     ),
-    "f13_1245": "R(1 / (pb + 1)) + R(roe)",
+    "feat_yunyue_cai_ma21": (
+        "MEAN(Z(R(c / (REF(c, 20) + 1) - 1) + R(v / (MEAN(v, 20) + 1))) * SIGN(c / "
+        "(REF(c, 20) + 1) - 1), 21)"
+    ),
+    "gtja_023": (
+        "SMA(IF(CLOSE>DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1) / "
+        "(SMA(IF(CLOSE>DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1) + "
+        "SMA(IF(CLOSE<=DELAY(CLOSE,1), STD(CLOSE,20), 0),20,1))*100"
+    ),
 }
 
 
