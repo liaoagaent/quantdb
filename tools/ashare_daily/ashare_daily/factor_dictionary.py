@@ -306,6 +306,30 @@ COLUMN_FORMULA_OVERRIDES: dict[str, str] = {
         "Z(CORR(REF(A, 1), ret, 20)) + "
         "Z(-ABS(DELTA(c, 20)) / (STD(DELTA(c, 1), 20) + 1e-12))) / 3"
     ),
+    # 2026-12-23 second multi-day round: V5 text carries extra /STD or /SUM
+    # normalization inside Z/R that the official engine omits.
+    "feat_hgat_tech": (
+        "(Z(MEAN(ret, 20)) + Z(-STD(ret, 20)) + Z(-turn) + Z(-LOG(mv))) / 4"
+    ),
+    "feat_arow_bw": (
+        "R(SUM(ret, 20) * IF(STD(ret, 20) < MEAN(STD(ret, 20), 60), 1, -1))"
+    ),
+    "feat_dfm_nl_score": (
+        "R(SIGN(MEAN(ret, 20)) * POWER(ABS(MEAN(ret, 20)), 2)) * "
+        "R(MAX(v, 20) / (SUM(v, 20) + 1e-12))"
+    ),
+    "feat_med_mean_skew_ma21": (
+        "MEAN(Z(QTL(ret, 60, 0.5) - MEAN(ret, 60)), 21)"
+    ),
+    "feat_aevl_ae": (
+        "R(SUM(ret, 20)) * R(MEAN(A, 5) / (MEAN(A, 20) + 1e-12))"
+    ),
+    "f13_0534": (
+        "SQRT(DECAY(POWER(((ret - MEAN(ret, 20)) - "
+        "(COV(ret, bench_ret, 20) / (STD(bench_ret, 20) + 1e-12)) * "
+        "(bench_ret - MEAN(bench_ret, 20))), 2), 20))"
+    ),
+    "feat_liq_beta_amt": "COV(ABS(ret), A / (adv20 + 1e-12), 60)",
 }
 
 
