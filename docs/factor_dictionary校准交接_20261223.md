@@ -1,0 +1,177 @@
+# factor_dictionary 校准交接记录（2026-12-23）
+
+> 用途：新会话继续 `factor_dictionary` 公式/数值校准时的完整上下文。
+> 当前分支：`my-dev`，最新提交：`6af2e83b9 fix(factor-dictionary): Kahan滚动均值/纯NumPy EWM/输出FLOAT32对齐，单日exact达0.9658`（已推送 `origin/my-dev`）。
+> 当前工作区：代码无未提交改动；默认参考快照已更新为 `round15` 结果。
+
+## 1. 目标与约束
+
+- 只做 A 股；官方 QuantDB 历史只读保留，不覆盖/重算历史；每日增量按 key 合并保留官方历史。
+- 默认只用本地缓存/TDX/Tushare；需要联网时显式 `--online`；不得泄露 `.env` / `KEENABLE_API_KEY` / `TUSHARE_TOKEN`。
+- 571 列、L1、L2 继续完善；公式覆盖必须在 20261215~18 多日逐日均优于原 V5 文档公式后，才写入 `COLUMN_FORMULA_OVERRIDES`。
+- 临时产物放 `temp/`，文档放 `docs/`；后端/L1 改动保持现有 schema。
+- 用户要求考虑内存和性能（Polars 未安装，DuckDB 已用于面板 ETL）；不要为了去 pandas 引入正确性回归，也不要按单日过拟合。
+
+## 2. 当前核对指标
+
+官方基准：`data/quantdb/6_ml_datasets/factor_dictionary/dt=20261218/data.parquet`。
+
+### 20261218 单日（round15 最终快照）
+
+| 指标 | 第六轮(`7471d164e`) | 第七轮(`6af2e83b9`) |
+|---|---:|---:|
+| 340 公式列平均 exact | 0.9630 | **0.9658** |
+| 340 公式列平均 `abs<0.005` | 0.9969 | **0.9969** |
+| exact≥99% 列数 | 317 | **318** |
+| `abs<0.005`≥99% 列数 | 337 | **337** |
+| 230 基础列 | 全对齐 | **全对齐** |
+
+- 扩展列架构与官方完全一致：`FLOAT` 340 / `DOUBLE` 227 / `BIGINT` 3 / `VARCHAR` 1 / `TIMESTAMP` 1。
+- 非完全匹配（`exact<0.999` 或 `abs<0.005<0.999`）列从 40 列降至 **36 列**。
+- `abs<0.005<0.99` 严重列仍为 3 列：`feat_wq_a045`、`feat_vol_ac1_b3`、`feat_wq_a015`。
+- 20261218 单日核对报告：`temp/fd_report_round15.md`、`temp/factor_dictionary_validate_round15.json`。
+
+### 四日合并（20261215~18，`validate_factor_dictionary_multiday.py`）
+
+- 340 列平均 exact **0.9459**，平均 `abs<0.005` **0.9845**，exact≥99% 列 **305**，`abs<0.005`≥99% 列 **331**。
+- `f13_0221` 四日平均 close 0.9937 → **0.9976**（各日 0.9939/0.9941/0.9933/0.9935 → 0.9983/0.9985/0.9969/0.9967）。
+- `feat_chip_prt` 四日平均 close 0.9987 → **0.9996**（20261216 达 1.0）。
+- 其余列无实质回归（`feat_vol_ac1_b3` 仅在数值路径切换时有约 0.003 的 close 波动，最终保留 pandas Cython 滚动核）。
+- 多日结果文件：`temp/factor_dictionary_validate_round14_multiday.json`、`temp/fd_multiday_validate_round14.md`（round15 仅把输出写成 FLOAT32，多日脚本是表达式直算 float64，故合并指标与 round14 相同）。
+
+## 3. 已完成代码改动（当前 HEAD）
+
+文件：`tools/ashare_daily/ashare_daily/factor_expr_np.py`
+
+- `_obs_ewm`：纯 NumPy 实现 pandas `ewm(alpha, adjust=False, ignore_na=False)` 语义；对实际列数据与 pandas 逐值一致（maxdiff 0~3.6e-12）。注意：alpha 恰好 0.5 时 pandas 3.0.6 的原生 Cython 行为与通用公式不同，但当前公式未使用 span=3/alpha=0.5。
+- `MASS`：改用 `_obs_ewm` 两次，先填充 EWM 再按原始 high/low 缺失屏蔽。
+- `MEAN`：改用 `_kahan_rolling_sum(mean=True)`；滚动 add/remove + Kahan 补偿，解决 `c > MEAN(c, w)` 在 `c` 与均线差 1 ULP 时的 tie 判定。例：601999 在 20260929 的均值与当前 close 差约 4.6e-14。
+- `SUM`：保留分块 prefix-sum `_prefix_rolling_sum`（速度优先，避免 SUM 数值路径影响 MASS 等已对齐列）。
+- `_stable_pair_rolling`（CORR/COV）与 `_rolling_std`：保留 pandas Cython rolling 核，并按列分块（限制单次临时矩阵内存）；单日全量重建约 140~152 秒。
+- 保留前几轮修复：`DECAY` 有效权重归一化、`CORR/COV/STD` 稳定中心化路径、`Z/WINSOR_Z` 排除 `ret` 全 NaN 列、`PSY/PSYMA` NaN 比较按 0、`QTL` min_periods=`floor(w/2)+1`、`vwap` 零成交量 NaN、`A` 原始成交额（万元）、`log_vol=LOG(volume)` 零成交量 NaN、隐藏 `+1` 常数恢复（共 121 条 `COLUMN_FORMULA_OVERRIDES`）。
+
+文件：`tools/ashare_daily/ashare_daily/factor_dictionary.py`
+
+- 扩展 340 公式列写出时转为 `FLOAT32`，与官方 storage schema 一致；修复 `Alpha191_159`（exact .0552→1.0）、`JQ110_EMA5`（.9943→1.0）、`JQ110_AR`（.9990→1.0）、`JQ110_CCI_010`、`gtja_040` 等 float32 舍入列。
+
+默认参考快照：
+
+- `data/ashare_build/reference/6_ml_datasets/factor_dictionary/dt=20261218/data.parquet` 已替换为 `temp/fd_test_round15/.../data.parquet`。
+
+## 4. 剩余低因子清单（20261218，单日）
+
+### A. `abs<0.005 < 0.99`（3 列，严重）
+
+| 因子 | exact | abs<0.005 | maxdiff | 公式/根因 |
+|---|---:|---:|---:|---|
+| `feat_wq_a045` | 0.0447 | 0.1812 | 0.4755 | `-1.0*R(MEAN(REF(c,5),20))*CORR(c,v,2)*R(CORR(SUM(c,5),SUM(c,20),2))`；短窗 CORR 近 tie/浮点路径敏感 |
+| `feat_vol_ac1_b3` | 0.0685 | 0.8320 | 0.0225 | `R(CORR(SIGN(DELTA(v,1)), REF(SIGN(DELTA(v,1)),1),60))`；±1 序列 CORR 数学并列/数值路径敏感 |
+| `feat_wq_a015` | 0.2392 | 0.9812 | 0.0976 | `-1.0*SUM(R(CORR(R(h),R(v),3)),3)`；短窗 R(CORR) 排名 tie 敏感 |
+
+### B. `0.99 ≤ abs<0.005 < 0.999`（9 列）
+
+| 因子 | exact | abs<0.005 | maxdiff |
+|---|---:|---:|---:|
+| `Alpha191_064` | 0.4605 | 0.9908 | 0.0678 |
+| `Alpha191_090` | 0.5493 | 0.9923 | 0.0316 |
+| `feat_wq_a003` | 0.9575 | 0.9927 | 0.0208 |
+| `Alpha191_036` | 0.5381 | 0.9929 | 0.0221 |
+| `Alpha191_074` | 0.5583 | 0.9935 | 0.0194 |
+| `feat_wq_a050` | 0.5606 | 0.9935 | 0.0337 |
+| `feat_wq_a016` | 0.6418 | 0.9950 | 0.0376 |
+| `feat_wq_a013` | 0.6317 | 0.9954 | 0.0487 |
+| `f13_0221` | 0.9956 | 0.9967 | 0.0774 |
+
+### C. 其余非完全匹配列（`close≥0.999`，但 exact 或 close 未到 0.999）
+
+`Alpha191_179`(ex=.1135, close=.9998)、`Alpha101_039`(.9047/.9998)、`feat_jltp_tp`(.9907/.9998)、`feat_esg_ddrec`(.9925/.9998)、`feat_snr_l3`(0/1)、`feat_sfag_sf`(0/1)、`feat_yyc_step_ma21`(0/1)、`feat_vol_ridge_cnt`(.0263/1)、`feat_nac_diff_ma21`(.2870/1)、`feat_wq_a029`(.9310/1)、`feat_yunyue_cai_ma21`(.9430/1)、`feat_rvsb_rv`(.9868/1)、`feat_gbsk_sk`(.9871/1)、`Alpha191_157`(.9964/1)、`feat_wq_a040`(.9954/1)、`Alpha101_020`(.9918/1)、`Alpha191_012`(.9937/1)、`feat_wq_a066`(.9971/1)、`Alpha101_073`(.9981/1)、`Alpha191_156`(.9981/1)、`a101_018`(.9989/1)、`feat_eifa_01`(.9981/1)、`feat_lg_mix`(.9981/1)、`gtja_008`(.9987/1) 等（共 36 列非完全匹配，见 `temp/fd_report_round15.md`）。
+
+> 其中很多 maxdiff≈`1.79e-4`（=1/5583）或更小，属于单档排名漂移/float32 尾数/截面统计 1e-4 级偏移，`abs<0.005` 均为 1.0。
+
+## 5. 关键根因调查结论（新会话可直接复用）
+
+### 5.1 `f13_0221` / `feat_chip_prt`（已通过 Kahan 均值改善）
+
+- 残差来自 `IF(c > MEAN(c,w), ...)` 在 `c` 与窗口均值几乎相等时的浮点并列判定（例如 601999 在 20260929、002496 在 20261013、603183 在 20261112）。
+- 原 prefix-cumsum 均值误差约 1e-13~1e-14 会翻转 `>`；Kahan 滚动均值后四日逐日均改善，且无其他列回归。
+- 剩余少量误差（f13 close 0.9967、chip close 0.9994）仍是极少数 tie/floating 判定差异，可继续用更精确的窗口均值（如 exact fsum/更高精度）验证，但注意性能。
+
+### 5.2 低价量 R(CORR/COV) 类（约 10 列）根因收窄
+
+- `feat_wq_a003 = -CORR(R(o),R(v),10)`：
+  - 5218 只官方标的中 4995 只与基准完全一致；
+  - 147 只可由**某一天 R(o) 恰好少 1 个 rank 单位（1/5583）**精确解释（大多方向为 -1，少数其他日/方向）；
+  - 失败集中于 rank 约 2300~2950（价格约 15~21 元）区间；
+  - 测试过：全局 R 宇宙 mask、剔除 920097/301639、extra symbols 用 unadjusted/forward/最新复权重算、价格 round 2~8 位、float32 价格、l2/bw 混合历史，均未改善或显著变差；官方 5218 行的 base open/close/volume 与面板在各日期均 0 误差。
+  - 仍需查明：官方公式引擎内部的 `o/c/...` 与额外 365 个非输出标的（360 BJ + 5 非 BJ）的历史价格/复权口径是否存在细微差别；或官方 rank 的实际输入宇宙有差异。
+- `feat_wq_a013/a016`（`R(COV(R(c/h),R(v),5))`）与 `feat_wq_a003` 同源：COV 数值算法（pandas/中心化/prefix/Welford）给出的 rank 完全一致，说明差异来自输入 rank 或排名宇宙而非 COV 公式。
+- `Alpha191_064/090/036/074`、`feat_wq_a050` 同样依赖 `R(CORR(..., R(price), R(v), 短窗))`，官方 `R(RANK)` 近 tie 排序路径未知。
+- `feat_wq_a045`：`CORR(c,v,2)` 数学上 ±1，官方排名结果对窗口2 的浮点尾数/并列分组极敏感；已测试 prefix/pandas/direct/ideal-sign 等路径，当前 pandas 路径相对最好但 close 仅 0.18（预测 `corr` 与官方仍约 0.95）。
+- `feat_vol_ac1_b3`：±1 序列 60 日自相关；pandas rolling 路径 close≈0.832，prefix≈0.829，pure Welford≈0.719，direct two-pass≈0.733；保留 pandas Cython 滚动核。
+- 20261218 上对 12 个低列比较 CORR 实现：pandas Cython 总体最优；prefix/Welford 在 `feat_wq_a015`、`Alpha191_064/090/074`、`feat_wq_a050` 等均更差或有 maxdiff 爆点（例如 prefix 让 Alpha191_064 maxdiff 0.27），不要切回旧 prefix。
+
+### 5.3 Z 标准化 +1 个 0 的怪现象（未解决，需避免过拟合）
+
+- `feat_snr_l3 = Z(CORR(c, log_vol, 60))` 与 `feat_sfag_sf = Z(-1 * CORR(ret, log_vol, 10))`：
+  - 官方输出对官方 5218 行的线性回归残差仅 2.5e-8（即官方值是官方 raw CORR 的精确 Z 变换），但官方 Z 使用的 mean/std 与我们的差距恰好等于“在我们有效 raw 值集合中再加一个 0 样本”的统计量：
+    - 20261218 `feat_snr_l3`: n=5575，no-zero dm=+4.9e-5/ds=+1.18e-5，+zero dm=2.2e-11/ds=-1.2e-10；`feat_sfag_sf`: n=5579，+zero dm=-1.4e-10/ds=2.9e-10。
+  - 但该现象**并非所有日期都有**：snr 在 20261215 无需加 0，16~18 需加 0；sfag 15~17 单加 0 也对不齐（要求的额外值约 0.067/0.043/0.016，18 日才约 0）。
+  - 直接给所有 Z 列统一补 0 会破坏 `feat_astk_tk`、`feat_auto_ap`、`feat_mk_amt_ac`、`feat_ieph_ie`、`feat_d3_combo_cs_z` 等大量原本完全匹配的列，**禁止全局补零**。
+  - 20261215~18 各日缺失有效 CORR 的 c-finite 标的中，920097.BJ/920113.BJ/603213.SH/920085.BJ 等随上市/历史增长；官方额外样本来源仍待定位（可能是某 extra 标的/内部面板边界）。
+- `feat_yyc_step_ma21 = MEAN(Z(CORR(ret, log_vol, 20)), 21)` 同样受该 Z 统计偏移影响，current close≈0.9992、exact=0；零补丁能降 maxdiff 但未完全解决。
+
+### 5.4 开源公式核对记录
+
+参考库位于 `temp/ref_repos/`：`jqdatasdk`、`daic_alpha191.py`、`daic_factor_ops.py`、`qlib`、`temp/ref_repos/daic_alpha191.py` 等。
+
+- `Alpha191_036`: JQ 文档公式 `RANK(SUM(CORR(RANK(VOLUME), RANK(VWAP)), 6), 2)` 与 V5 一致，确认。
+- `Alpha191_090`: `RANK(CORR(RANK(VWAP), RANK(VOLUME), 5)) * -1` 与 V5 一致，确认。
+- `Alpha191_074`:
+  - JQ 文档为 `RANK(CORR(SUM((LOW*0.35)+(VWAP*0.65),20), SUM(MEAN(VOLUME,40),20), 7)) + RANK(CORR(RANK(VWAP),RANK(VOLUME),6))`（第二个输入是 `SUM(MEAN(v,40),20)`）；
+  - 实测该变体在 20261218 close 仅 **0.0194**，而 V5 `MEAN(v,40)` 变体 close **0.9931** → 官方 QuantDB 确实使用 V5 形式，不要改。
+- `Alpha191_064`:
+  - JQ 文档含 `RANK(MEAN(VOLUME,60))` 且整体取负，实测与官方 close 0 / maxdiff 2，远差于 V5（close≈0.99）；
+  - V5 公式 `MAX2(R(DECAY(CORR(R(vwap),R(v),4),4)), -R(DECAY(MAX2(CORR(R(c),MEAN(v,60),4),13),14)))` 与官方高度一致，不要照搬 JQ。
+- 结论：剩余低列基本不是公式文本错，而是 `R/CORR` 短窗数值/并列排名与官方引擎浮点路径差异；继续改公式文本风险大，需以多日证据验证。
+
+## 6. 常用复现命令
+
+```powershell
+# 单日构建（约 140~152s）
+$env:PYTHONPATH="tools\ashare_daily;."
+.venv\Scripts\python.exe -m ashare_daily.factor_dictionary --date 20261218 --workers 8 --cache-size 16 --out-root temp\fd_test_round16
+
+# 单日验证
+.venv\Scripts\python.exe tools\ashare_daily\validate_factor_dictionary.py `
+  --src temp\fd_test_round16\factor_dictionary\dt=20261218\data.parquet `
+  --out-json temp\factor_dictionary_validate_round16.json `
+  --out-md temp\fd_report_round16.md
+
+# 四日验证
+.venv\Scripts\python.exe tools\ashare_daily\validate_factor_dictionary_multiday.py `
+  --dates 20261215,20261216,20261217,20261218 `
+  --out-json temp\factor_dictionary_validate_round16_multiday.json `
+  --out-md temp\fd_multiday_validate_round16.md
+```
+
+环境：`.venv` 有 numpy 1.26.4、pandas 3.0.6、duckdb 2.0.0、pyarrow 17.0.0；**没有 polars**（新增需 rebuild 镜像），没有 pytest/ruff，提交前用 `python -m py_compile`。
+
+## 7. 关键文件/产物
+
+- `tools/ashare_daily/ashare_daily/factor_expr_np.py`：公式引擎（Kahan mean、EWM/MASS、CORR/COV/STD、Z/R、DECAY 等）。
+- `tools/ashare_daily/ashare_daily/factor_dictionary.py`：面板构建、公式执行、输出 FLOAT32。
+- `temp/ref_repos/`：开源公式/算子参考。
+- `temp/fd_test_round15/factor_dictionary/dt=20261218/data.parquet`：最新最终快照（已复制到默认 reference 路径）。
+- `temp/factor_dictionary_validate_round15.json` / `temp/fd_report_round15.md`：单日验证。
+- `temp/factor_dictionary_validate_round14_multiday.json` / `temp/fd_multiday_validate_round14.md`：四日验证。
+- `temp/fd_probe.py`、`temp/fd_test_a045.py`、`temp/fd_grid_corr_impl.py`：前期 a045/CORR 探测脚本。
+- `temp/aligned_bw_recent.parquet`、`temp/unaligned_unadj_recent.parquet`、`temp/unaligned_fwd_recent.parquet`：近 15 日复权/不复权/前复权对照数据（临时）。
+- `docs/factor_dictionary多日核对_20261215_18.md`、`docs/factor_dictionary自建核对报告_20261222.md`、`docs/因子公式联网核对与优化记录_20261222.md`、`docs/26数据集自建覆盖矩阵.md`、`docs/26数据集更新方式与时间清单.md`：已更新的正式文档。
+
+## 8. 建议下一步
+
+1. 只做**多日可复现**的改动：任何公式覆盖先跑 20261215~18 逐日对比，避免单日过拟合。
+2. 优先查 `feat_snr_l3` / `feat_sfag_sf` 的 Z 统计额外样本来源：逐日列出 missing c-finite 标的、raw CORR 值、官方隐含 Z 均值/方差，重点对比 20261215~18 新上市/停牌 extra 标的（920085/920097/920113/603213/301661 等）以及官方 `CORR` 对极短有效样本（count=0/1）的行为；不要全局 Z 补零。
+3. 继续定位 R(o)/R(c)/R(l)/R(h)/R(vwap) 的 `1/5583` 排名漂移：验证官方额外 365 个非输出标的（360 BJ + 5 非 BJ）在官方公式面板中的实际数值/复权来源；核对 `daily_backward` vs `l2` 历史 19/day 差异与官方内部面板是否一致；可用多列 `R(o/c/h/l/vwap)` 联合反推官方 rank 值，但仍要防止单日过拟合。
+4. 不要切回 prefix CORR 或 pure Welford CORR（多列回归更差）；如需性能优化，优先保持 pandas Cython rolling 核的分块内存方案，或先确认 Polars/DuckDB 不改变数值语义再考虑。
+5. 当前 36 列非完全匹配中，大量是 `exact` 严格阈值/float32 尾数/单档 rank 漂移；短期可优先做不影响 `abs<0.005` 的文档记录与多日验证，不要为了 exact 引入新 hack。
