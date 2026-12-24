@@ -191,3 +191,11 @@ $env:PYTHONPATH="tools\ashare_daily;."
 - 四日合并：平均 exact **0.9567 → 0.9570**，abs<0.005 **0.9847**，exact≥99% 列 **316 → 317**，abs<0.005≥99% 列 **332**。
 - 本轮显著提升：`feat_esg_ddrec`、`feat_jltp_tp` 单日 exact 达 **1.0000**，`Alpha101_039` 0.9062→0.9986（close 1.0）；另修复 `feat_vol_valley_ma21`、`JQ110_EMAC_120`、`f13_0654`、`f13_0670`、`feat_albk_al`、`gtja_023` 等尾数。
 - 剩余 18 列非完全匹配中，仅 `feat_wq_a045`、`feat_vol_ac1_b3` 两列 `abs<0.005<0.99`；公式文本已对照 QuantDB/公开 Alpha101/191 核对一致，属窗口 2/±1 序列 CORR 的浮点并列排名噪声，勿按单日过拟合。
+
+
+## 11. 2026-12-24 第十轮：全市场单日复权因子尖峰修复
+
+- `load_panel` 单日相邻有效因子区间钳制扩展到全部标的，共修复 23 个单日因子单元（新增 `920978.BJ 20260710` 伪尖峰钳制回 `1.082784` 等）。
+- 20261218 单日：`feat_gbsk_sk` exact **0.9871→1.0000**（maxdiff 1.29e-5→1e-6），`Alpha101_039` exact **0.9986→1.0000**；exact≥99% 列 **329→330**，非完全匹配列 18，abs<0.005≥99% 列 338。
+- 四日合并：平均 exact **0.9570→0.9589**，abs<0.005 0.9847，exact≥99% 列 317，abs<0.005≥99% 列 332；无列回归。
+- 最新产物：`temp/fd_test_round18/`（已复制到默认 reference）、`temp/factor_dictionary_validate_round18.json`、`temp/fd_report_round18.md`、`temp/factor_dictionary_validate_round18_multiday.json`、`temp/fd_multiday_validate_round18.md`。

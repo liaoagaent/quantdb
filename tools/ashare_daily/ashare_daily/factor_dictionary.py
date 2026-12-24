@@ -174,26 +174,25 @@ def load_panel(
                     "panel repaired cumulative adjustment level for %d non-l2 symbols",
                     repaired,
                 )
-        # Repair one-day cumulative-factor glitches in the l2-covered price
-        # series as well.  The backward adjustment factor must be
-        # piecewise-monotone between corporate actions; a transient one-day
-        # spike/dip relative to both neighbouring finite ratios is a data
-        # glitch (e.g. 000615.SZ on 20251229).  Clamp the ratio into the
-        # neighbour interval so event-day factor steps are preserved.
+        # Repair one-day cumulative-factor glitches across the whole panel
+        # (both l2-covered names such as 000615.SZ on 20251229 and non-l2
+        # names such as 920978.BJ on 20260710).  The backward adjustment
+        # factor must be piecewise-monotone between corporate actions; a
+        # transient one-day spike/dip relative to both neighbouring finite
+        # ratios is a data glitch.  Clamp the ratio into the neighbour
+        # interval so event-day factor steps are preserved.
         ratio = W["close"] / rawc
         r_arr = ratio.to_numpy(dtype=np.float64)
         prev_r = ratio.shift(1).ffill().to_numpy(dtype=np.float64)
         next_r = ratio.shift(-1).bfill().to_numpy(dtype=np.float64)
         lo_r = np.minimum(prev_r, next_r)
         hi_r = np.maximum(prev_r, next_r)
-        l2_col_mask = np.array([c in l2_sym_set for c in cols], dtype=bool)
         bad_ratio = (
             np.isfinite(r_arr)
             & (r_arr > 0)
             & np.isfinite(lo_r)
             & np.isfinite(hi_r)
             & ((r_arr > hi_r * (1.0 + 1e-4)) | (r_arr < lo_r * (1.0 - 1e-4)))
-            & l2_col_mask[None, :]
         )
         if bad_ratio.any():
             clamped = np.clip(r_arr, lo_r, hi_r)
@@ -205,7 +204,7 @@ def load_panel(
                 arr[bad_ratio] *= scale[bad_ratio]
                 W[k] = pd.DataFrame(arr, index=W[k].index, columns=W[k].columns)
             log.info(
-                "panel repaired %d transient adjustment-factor cells (l2 universe)",
+                "panel repaired %d transient adjustment-factor cells",
                 repaired_cells,
             )
         adj = W["close"] / rawc
