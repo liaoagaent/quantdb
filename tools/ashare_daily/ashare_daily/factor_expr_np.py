@@ -214,7 +214,9 @@ def _stable_pair_rolling(
         yp = pd.DataFrame(y[:, c0:c1])
         roll = xp.rolling(w, min_periods=min_periods)
         if mode == "corr":
-            vals = roll.corr(yp).to_numpy(dtype=np.float64)
+            # Official Pearson correlation uses population variance scaling
+            # (ddof=0); using ddof=1 changes only near-collinear tie rounding.
+            vals = roll.corr(yp, ddof=0).to_numpy(dtype=np.float64)
         else:
             vals = roll.cov(yp).to_numpy(dtype=np.float64)
         vals = vals[w - 1 :]

@@ -39,28 +39,17 @@ _SLICE_MARGIN = 2
 _LOOKBACK_INF = 10**9
 # Stateful rolling kernels (pandas rolling sum/corr, Kahan mean) carry tiny
 # floating-point history into each row.  A few formulas turn that into
-# near-tie cross-sectional rank flips; keep them on the full panel so their
-# values stay bit-identical to the full-history evaluation.
+# near-tie cross-sectional rank flips; keep only those whose full-panel result
+# still matches the official snapshot better than a lookback-sliced evaluation.
+# The remaining formulas are safe to evaluate on their lookback window and
+# actually align better with the official snapshots that way.
 _FULL_PANEL_COLUMNS = frozenset({
-    "JQ110_CCI_010",
-    "a158_CORR30",
-    "a158_STD5",
-    "f13_0221",
-    "feat_ar_mid_ma21",
-    "feat_ar_vw_ma21",
-    "feat_coin_ret_ac_ma21",
-    "feat_d1_dazzling_vol_mod_z",
-    "feat_dstd_amt_ma21",
-    "feat_patv_std",
-    "feat_plv_valley_n_ma21",
-    "feat_surge_volatility",
+    # These formulas are evaluated over the full 900-day panel because their
+    # rolling correlation/rank tie ordering still matches the official
+    # snapshot better than a lookback-sliced evaluation.
     "feat_vol_ac1_b3",
-    "feat_vol_valley_ma21",
-    "feat_wq_a015",
     "feat_wq_a029",
-    "feat_wq_a040",
     "feat_wq_a045",
-    "feat_yyc_step_ma21",
 })
 _ROLL_WIN_ARGS = {
     "sum": (1,),
