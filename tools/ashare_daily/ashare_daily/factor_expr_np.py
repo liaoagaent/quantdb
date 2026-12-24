@@ -64,6 +64,67 @@ def _win_slices(t: int, w: int):
     return slice(w, t + 1), slice(0, t + 1 - w), slice(w - 1, t)
 
 
+def _shifted_pair_corr_rolling(
+    x: np.ndarray,
+    y: np.ndarray,
+    w: int,
+    *,
+    min_periods: int,
+) -> np.ndarray:
+    """Short-window Pearson correlation with first-observation recentring.
+
+    The official f500 engine evaluates short correlation windows by shifting
+    each window by its first valid observation before accumulating the second
+    moments.  Besides avoiding cancellation, keeping the exact operation order
+    is required for tied windows to receive the same rank as the official
+    snapshot.  Only finite pairs participate; windows with fewer than
+    ``min_periods`` paired observations stay NaN and zero-variance windows map
+    to 0 (matching the long-window pandas kernel).
+    """
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    t, n = x.shape
+    out = np.full((t, n), np.nan, dtype=np.float64)
+    if w <= 1 or t < w:
+        return out
+    m = t - w + 1
+    chunk = max(16, min(512, int(1_000_000 / max(1, m * w))))
+    for c0 in range(0, n, chunk):
+        c1 = min(c0 + chunk, n)
+        swx = np.lib.stride_tricks.sliding_window_view(x[:, c0:c1], w, axis=0)
+        swy = np.lib.stride_tricks.sliding_window_view(y[:, c0:c1], w, axis=0)
+        valid = np.isfinite(swx) & np.isfinite(swy)
+        cnt = valid.sum(axis=2).astype(np.float64)
+        first = np.argmax(valid, axis=2)
+        ox = np.take_along_axis(swx, first[..., None], axis=2)[..., 0]
+        oy = np.take_along_axis(swy, first[..., None], axis=2)[..., 0]
+        xs = np.where(valid, swx - ox[..., None], 0.0)
+        ys = np.where(valid, swy - oy[..., None], 0.0)
+        sx = xs.sum(axis=2)
+        sy = ys.sum(axis=2)
+        sxx = (xs * xs).sum(axis=2)
+        syy = (ys * ys).sum(axis=2)
+        sxy = (xs * ys).sum(axis=2)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            cov = sxy - sx * sy / cnt
+            vx = sxx - sx * sx / cnt
+            vy = syy - sy * sy / cnt
+            vals = cov / (np.sqrt(vx) * np.sqrt(vy))
+        # k_correlation short-circuits two-point windows to exact +/-1.
+        two = cnt == 2.0
+        if two.any():
+            hi_x = np.where(valid, swx, -np.inf).max(axis=2)
+            lo_x = np.where(valid, swx, np.inf).min(axis=2)
+            hi_y = np.where(valid, swy, -np.inf).max(axis=2)
+            lo_y = np.where(valid, swy, np.inf).min(axis=2)
+            sign = np.sign((hi_x - lo_x) * (hi_y - lo_y))
+            vals = np.where(two & (vx > 0.0) & (vy > 0.0), sign, vals)
+        ok = cnt >= min_periods
+        vals = np.where(np.isfinite(vals), vals, 0.0)
+        out[w - 1 :, c0:c1] = np.where(ok, vals, np.nan)
+    return out
+
+
 def _stable_pair_rolling(
     x: np.ndarray,
     y: np.ndarray,
@@ -77,13 +138,16 @@ def _stable_pair_rolling(
 
     The one-pass prefix-sum formula can cancel catastrophically when a short
     window has very small variance relative to its level (e.g. short-window
-    correlations of cross-sectional ranks).  The pandas Cython rolling kernel
-    centres each window before accumulating moments and matches the official
-    QuantDB engine's numeric tie behaviour; only 512 columns are materialised
-    at a time to bound peak memory.
+    correlations of cross-sectional ranks).  For short correlation windows
+    (4..10 rows) the official engine uses a shifted-origin block kernel,
+    reproduced by ``_shifted_pair_corr_rolling``.  Other windows and
+    covariance use pandas' Cython rolling kernel; only a bounded number of
+    columns is materialised at a time to limit peak memory.
     """
     import pandas as pd
 
+    if mode == "corr" and 4 <= w <= 10:
+        return _shifted_pair_corr_rolling(x, y, w, min_periods=min_periods)
     t, n = x.shape
     out = np.full((t, n), np.nan, dtype=np.float64)
     if w <= 1 or t < w:
@@ -135,34 +199,6 @@ def _rolling_std(
             .std(ddof=ddof)
             .to_numpy(dtype=np.float64)
         )
-    return out
-
-
-def _prefix_rolling_sum(x: np.ndarray, w: int, *, min_periods: int) -> np.ndarray:
-    """Chunked prefix-sum calendar rolling sum (NaNs skipped)."""
-    x = np.asarray(x, dtype=np.float64)
-    t, n = x.shape
-    out = np.full((t, n), np.nan, dtype=np.float64)
-    if w <= 0 or t < w:
-        return out
-    chunk = 512
-    end_s = slice(w, t + 1)
-    start_s = slice(0, t + 1 - w)
-    out_s = slice(w - 1, t)
-    for c0 in range(0, n, chunk):
-        c1 = min(c0 + chunk, n)
-        xc = x[:, c0:c1]
-        valid = np.isfinite(xc)
-        cnt = np.empty((t + 1, c1 - c0), dtype=np.float64)
-        cnt[0] = 0.0
-        np.cumsum(valid, axis=0, dtype=np.float64, out=cnt[1:])
-        wc = cnt[end_s] - cnt[start_s]
-        xa = np.where(valid, xc, 0.0)
-        px = np.empty((t + 1, c1 - c0), dtype=np.float64)
-        px[0] = 0.0
-        np.cumsum(xa, axis=0, dtype=np.float64, out=px[1:])
-        sx = px[end_s] - px[start_s]
-        out[out_s, c0:c1] = np.where(wc >= min_periods, sx, np.nan)
     return out
 
 
@@ -240,10 +276,39 @@ def _cumsum_rolling(
     if mode == "std":
         return _rolling_std(x, w, min_periods=mp, ddof=ddof)
     if mode == "sum":
-        return _prefix_rolling_sum(x, w, min_periods=mp)
+        return _pandas_rolling_sum(x, w, min_periods=mp)
     if mode == "mean":
         return _kahan_rolling_sum(x, w, min_periods=mp, mean=True)
     raise ValueError(f"unsupported rolling mode: {mode}")
+
+
+def _pandas_rolling_sum(
+    x: np.ndarray, w: int, *, min_periods: int
+) -> np.ndarray:
+    """Rolling sum via pandas' compensated Cython kernel.
+
+    The official engine matches pandas' Kahan-compensated rolling sum values
+    (and therefore their floating-point rank ordering for near-ties, e.g.
+    the two-day ``SUM`` inside ``feat_wq_a045`` and ``feat_wq_a029``).
+    """
+    import pandas as pd
+
+    x = np.asarray(x, dtype=np.float64)
+    t, n = x.shape
+    out = np.full((t, n), np.nan, dtype=np.float64)
+    if w <= 0 or t < w:
+        return out
+    chunk = max(32, min(512, int(2_000_000 / max(1, t))))
+    for c0 in range(0, n, chunk):
+        c1 = min(c0 + chunk, n)
+        vals = (
+            pd.DataFrame(x[:, c0:c1])
+            .rolling(w, min_periods=min_periods)
+            .sum()
+            .to_numpy(dtype=np.float64)
+        )
+        out[:, c0:c1] = vals
+    return out
 
 
 def _pd_rolling(x: np.ndarray, w: int, kind: str, *, min_periods: int, q: float | None = None) -> np.ndarray:

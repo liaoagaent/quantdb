@@ -199,3 +199,12 @@ $env:PYTHONPATH="tools\ashare_daily;."
 - 20261218 单日：`feat_gbsk_sk` exact **0.9871→1.0000**（maxdiff 1.29e-5→1e-6），`Alpha101_039` exact **0.9986→1.0000**；exact≥99% 列 **329→330**，非完全匹配列 18，abs<0.005≥99% 列 338。
 - 四日合并：平均 exact **0.9570→0.9589**，abs<0.005 0.9847，exact≥99% 列 317，abs<0.005≥99% 列 332；无列回归。
 - 最新产物：`temp/fd_test_round18/`（已复制到默认 reference）、`temp/factor_dictionary_validate_round18.json`、`temp/fd_report_round18.md`、`temp/factor_dictionary_validate_round18_multiday.json`、`temp/fd_multiday_validate_round18.md`。
+
+
+## 12. 2026-12-24 第十一轮：短窗 CORR 平移原点核 + pandas SUM
+
+- Keenable 联网确认残差列公式文本一致；通过公开 `quantzone.daily_factor_engine.kernels` 行为推导：窗口 4~10 的官方 `CORR` 等价于“首个有效观测作原点 + 平移二阶矩 + 分开 sqrt”，`SUM` 等价于 pandas Kahan 滚动 sum。
+- `factor_expr_np.py`：新增 `_shifted_pair_corr_rolling`（`mode=corr and 4<=w<=10`）；`SUM` 改用分块 `_pandas_rolling_sum`；`MEAN` 保留 `_kahan_rolling_sum`；移除 `_prefix_rolling_sum`。
+- 20261218 单日：平均 exact **0.9777→0.9778**，abs<0.005 **0.9971→0.9979**；exact≥99% 列保持 **330**，abs<0.005≥99% 列 **338**，非完全匹配列 **21→17**。`feat_wq_a045` close **0.1810→0.4450**、`feat_wq_a029` exact **0.9402→0.9580**、`Alpha191_064/090`、`feat_wq_a050`、`feat_wq_a003` exact→**1.0000**。
+- 四日合并：平均 exact **0.9589→0.9590**，abs<0.005 **0.9847→0.9854**，exact≥99% 列 317，abs<0.005≥99% 列 332，无列/日期回退。
+- 最新产物：`temp/fd_test_round21/`（已复制到默认 reference）、`temp/factor_dictionary_validate_round21.json`、`temp/fd_report_round21.md`、`temp/factor_dictionary_validate_round21_multiday.json`、`temp/fd_multiday_validate_round21.md`。

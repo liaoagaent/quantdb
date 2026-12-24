@@ -318,3 +318,22 @@ python tools/ashare_daily/validate_factor_dictionary_multiday.py \
 3. 20261218 单日：340 公式列平均 exact **0.9777 → 0.9777**（实际 0.977687→0.977729），abs<0.005 **0.9971**；exact≥99% 列 **329 → 330**，abs<0.005≥99% 列保持 **338**；非完全匹配列 **18** 不变但尾部列进一步收敛。
 4. 四日（20261215~18）合并：平均 exact **0.9570 → 0.9589**，平均 abs<0.005 **0.9847**，exact≥99% 列保持 **317**，abs<0.005≥99% 列保持 **332**；无列回归。
 5. 剩余非完全匹配中，`feat_wq_a045`、`feat_vol_ac1_b3`、`feat_wq_a015`、`Alpha191_179` 等经公开公式对照确认公式文本正确，残差主要源于窗口2/3或离散 ±1 序列 `CORR` 的浮点并列排名噪声与嵌套 `R` 排序路径；`feat_snr_l3/sfag_sf/yyc_step_ma21/nac_diff_ma21` 等 Z 类残差为 1e-4 量级截面样本/浮点累计差异，`abs<0.005` 均为 1.0，暂不做单日过拟合补丁。
+
+
+## 16. 2026-12-24 第十一轮：联网推导短窗 CORR 平移原点核与 pandas SUM 口径
+
+1. 通过 Keenable 联网复核 QuantDB 字段字典与宽舟量化计算引擎手册，确认剩余列公式文本无误；继续在不改公式文本的前提下对齐官方算子的数值路径。对公开 `quantzone.daily_factor_engine.kernels` 做行为复现推导（仅用于归因，不新增依赖）：
+   - 官方 `CORR` 在短窗口（4~10）采用“窗口首个有效观测为原点”的平移二阶矩公式：先令 `xs=x-x0, ys=y-y0`，再算 `sx, sy, sxx, syy, sxy` 与 `cov=sxy-sx*sy/c`、`vx=sxx-sx*sx/c`、`vy=syy-sy*sy/c`，最后 `corr=cov/(sqrt(vx)*sqrt(vy))`（两个 sqrt 分开）；两点窗输出精确 `±1`。该路径与 pandas Welford rolling corr 在浮点尾数/tie 排序上相差约 1e-15~1e-12。
+   - 官方 `SUM` 与 pandas 的 Kahan 补偿滚动 sum 逐值一致；此前 prefix-cumsum 差分的 ULP 误差在 2 日 `SUM` 进入 `CORR` 排名时会放大。
+2. 代码修改（`tools/ashare_daily/ashare_daily/factor_expr_np.py`）：
+   - 新增 `_shifted_pair_corr_rolling`，仅在 `CORR` 且窗口 `4..10` 启用；窗口 `3`（`feat_wq_a015` 早期快照更贴近 pandas）及窗口 `2/11+` 保留 pandas 滚动核，避免多日回退。
+   - 新增分块 `_pandas_rolling_sum` 供滚动 `SUM` 使用；`MEAN` 继续保留 Kahan 滚动均值（避免 `f13_0221`/`feat_chip_prt` 在 15~16 日出现回退），移除不再使用的 `_prefix_rolling_sum`。
+3. 20261218 单日：
+   - 340 公式列平均 exact **0.9777 → 0.9778**（0.977729→0.977818），平均 abs<0.005 **0.9971 → 0.9979**；exact≥99% 列 **330**，abs<0.005≥99% 列 **338**；非完全匹配列 **21 → 17**。
+   - `feat_wq_a045`：exact 0.0447→0.0481，abs<0.005 **0.1810→0.4450**，maxdiff 0.4755→0.4286。
+   - `feat_wq_a029`：exact **0.9402→0.9580**。
+   - `Alpha191_064`、`Alpha191_090`、`feat_wq_a050`、`feat_wq_a003`：exact **→1.0000**（前 3 列 maxdiff=0）。
+   - `Alpha191_036` 0.9956→0.9969，`Alpha191_074` 0.9948→0.9962；`f13_0221` 与 `feat_chip_prt` 保持原对齐水平。
+4. 四日（20261215~18）合并：平均 exact **0.9589 → 0.9590**（0.958928→0.959008），平均 abs<0.005 **0.9847 → 0.9854**，exact≥99% 列 **317**，abs<0.005≥99% 列 **332**。
+   - `feat_wq_a045` 四日 abs<0.005 均提升 +0.2148~+0.2739；`feat_wq_a029` 四日 exact 提升 +0.0178~+0.0322；`Alpha191_064/090` 等提升覆盖全部日期，无列/日期回退。
+5. 剩余 17 列非完全匹配的主要来源：Z 标准化额外零样本/1e-4 级差异（`feat_sfag_sf`、`feat_snr_l3`、`feat_yyc_step_ma21`、`feat_nac_diff_ma21`）、w2/w60/w3 的 CORR tie 排名路径（`feat_wq_a045`、`feat_vol_ac1_b3`、`feat_wq_a015`）、`Alpha191_179` 双 R 乘积微偏移、`f13_0221` 均值 tie/ULP；继续避免单日过拟合补丁。
