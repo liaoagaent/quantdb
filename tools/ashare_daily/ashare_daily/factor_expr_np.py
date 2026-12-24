@@ -802,7 +802,6 @@ class FactorEvaluatorNP:
             x = np.asarray(args[0], dtype=np.float64)
             w = _win(args[1])
             wt = np.arange(1, w + 1, dtype=np.float64)
-            wt /= wt.sum()
             mp = _mp(w)
             def decay_fn(v, valid):
                 vv = np.where(valid, v, 0.0)

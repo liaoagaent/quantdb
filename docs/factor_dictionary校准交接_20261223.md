@@ -229,3 +229,10 @@ $env:PYTHONPATH="tools\ashare_daily;."
 - 按官方 CCI 公式 `(TYP-MA)/(0.015*AVEDEV)` 去掉 `factor_expr_np.py` 中 CCI 分母的人工 `+1e-12`。
 - `JQ110_CCI_010` 四日全部达到 `exact=1.0 / close=1.0 / maxdiff=0 / nan_mismatch=0`。
 - 20261218 round25：完全匹配 **324 列**，剩余 exact<1.0 **16 列**（close<0.99 仅 `feat_wq_a045`、`feat_vol_ac1_b3` 2 列）；ref 更新为 `temp/fd_test_round25`。
+
+
+## 16. 2026-12-24 DECAY 整数权重顺序修复（round26）
+
+- `DECAY`/`DECAYLINEAR` 改为未预归一化的整数权重 `1..w` 点积后除有效权重和，匹配官方浮点舍入。
+- `Alpha191_035` 四日全部达到 **exact=1.0 / maxdiff=0**，其他列无回归。
+- 20261218 round26：完全匹配 **325 列**，剩余 exact<1.0 **15 列**（`nan_mismatch>0` 0 列，close<0.99 2 列）；ref 更新为 `temp/fd_test_round26`。
