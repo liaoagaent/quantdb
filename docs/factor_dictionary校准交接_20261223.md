@@ -215,3 +215,10 @@ $env:PYTHONPATH="tools\ashare_daily;."
 - `factor_dictionary.py`：新增 `_formula_lookback`（解析公式 AST 的平移/滚动/递归算子回看长度；EMA/SMA/MASS/PSYMA 或未知算子按全历史处理），`_worker_eval` 只保留 `lookback + 2` 行加目标行参与求值，替代每个公式都对 `900 × 5735` 全历史求值。
 - 对依赖有状态滚动核（pandas sum/corr、Kahan mean）浮点历史、会引发近 tie 排名翻转的 19 列保留全历史求值（`_FULL_PANEL_COLUMNS`），并在切片求值时继承全市场的 `_z_valid_cols` 掩码。
 - 20261218 全量快照构建：**145s 量级 → 45.3s**（8 workers，含面板加载与写盘）；产物 `temp/fd_test_round22/.../data.parquet` 与 round21 快照 **571 列逐位完全一致**（含全部 340 公式列），单日校验指标不变（exact 0.9778 / abs<0.005 0.9979，330/338 列）。
+
+
+## 14. 2026-12-24 官方字段全量核对 + AR/BR/BOLL_DN 半窗样本数修复（round24）
+
+- 完整官方字段详情页 `factors-fields.html` 571/571 列逐列核对：`V5_FIELDS` 基准公式与文档完全一致；121 处生效差异均在 `COLUMN_FORMULA_OVERRIDES`（115 纯 `+1e-12→+1`、5 语法/别名/局部平滑、1 语义覆盖 `f13_0534` 且官方快照验证 exact=1.0）。明细见 `docs/factor_dictionary官方字段对照表_20261224.md` / `.csv`。
+- 修复 `AR` / `BR` / `BOLL_DN` 的 `min_periods` 从满窗 `n` 改为 `_mp(n)=floor(n/2)+1`：`JQ110_AR/ARBR/BR/boll_down` 4 列（688845.SH 边界）由 `nan_mismatch=1` 变为 **exact=1.0 / close=1.0 / maxdiff=0 / nan_mismatch=0**（四日均一致），`TDXGS_AR_26/BR_26` 无回归。
+- 20261218 round24：340 公式列完全匹配 **323 列**，剩余 exact<1.0 **17 列**（close<0.99 2 列），`nan_mismatch>0` **0 列**；默认 reference 已更新为 `temp/fd_test_round24`。

@@ -906,8 +906,8 @@ class FactorEvaluatorNP:
                 np.asarray(args[3], dtype=np.float64),
                 _win(args[4]),
             )
-            num = _cumsum_rolling((high - opn).astype(np.float64), n, "sum", min_periods=n)
-            den = _cumsum_rolling((opn - low).astype(np.float64), n, "sum", min_periods=n)
+            num = _cumsum_rolling((high - opn).astype(np.float64), n, "sum", min_periods=_mp(n))
+            den = _cumsum_rolling((opn - low).astype(np.float64), n, "sum", min_periods=_mp(n))
             return (num / (den + 1e-12) * 100).astype(np.float64)
         if f == "br":
             opn, cls, high, low, n = (
@@ -918,8 +918,8 @@ class FactorEvaluatorNP:
                 _win(args[4]),
             )
             prev = obs_shift(cls, 1)
-            num = _cumsum_rolling(np.maximum(high - prev, 0).astype(np.float64), n, "sum", min_periods=n)
-            den = _cumsum_rolling(np.maximum(prev - low, 0).astype(np.float64), n, "sum", min_periods=n)
+            num = _cumsum_rolling(np.maximum(high - prev, 0).astype(np.float64), n, "sum", min_periods=_mp(n))
+            den = _cumsum_rolling(np.maximum(prev - low, 0).astype(np.float64), n, "sum", min_periods=_mp(n))
             return (num / (den + 1e-12) * 100).astype(np.float64)
         if f == "psy":
             x = np.asarray(args[0], dtype=np.float64)
@@ -990,8 +990,8 @@ class FactorEvaluatorNP:
         if f == "boll_dn":
             x = np.asarray(args[0], dtype=np.float64)
             n, p = _win(args[1]), float(args[2])
-            ma = _cumsum_rolling(x, n, "mean", min_periods=n)
-            sd = _cumsum_rolling(x, n, "std", min_periods=max(2, n), ddof=1)
+            ma = _cumsum_rolling(x, n, "mean", min_periods=_mp(n))
+            sd = _cumsum_rolling(x, n, "std", min_periods=max(2, _mp(n)), ddof=1)
             return (ma - p * sd).astype(np.float64)
         if f == "pricerank":
             x = np.asarray(args[0], dtype=np.float64)
