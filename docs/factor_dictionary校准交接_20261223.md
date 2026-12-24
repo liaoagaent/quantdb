@@ -208,3 +208,10 @@ $env:PYTHONPATH="tools\ashare_daily;."
 - 20261218 单日：平均 exact **0.9777→0.9778**，abs<0.005 **0.9971→0.9979**；exact≥99% 列保持 **330**，abs<0.005≥99% 列 **338**，非完全匹配列 **21→17**。`feat_wq_a045` close **0.1810→0.4450**、`feat_wq_a029` exact **0.9402→0.9580**、`Alpha191_064/090`、`feat_wq_a050`、`feat_wq_a003` exact→**1.0000**。
 - 四日合并：平均 exact **0.9589→0.9590**，abs<0.005 **0.9847→0.9854**，exact≥99% 列 317，abs<0.005≥99% 列 332，无列/日期回退。
 - 最新产物：`temp/fd_test_round21/`（已复制到默认 reference）、`temp/factor_dictionary_validate_round21.json`、`temp/fd_report_round21.md`、`temp/factor_dictionary_validate_round21_multiday.json`、`temp/fd_multiday_validate_round21.md`。
+
+
+## 13. 2026-12-24 计算效率优化（按公式回看窗口裁剪面板）
+
+- `factor_dictionary.py`：新增 `_formula_lookback`（解析公式 AST 的平移/滚动/递归算子回看长度；EMA/SMA/MASS/PSYMA 或未知算子按全历史处理），`_worker_eval` 只保留 `lookback + 2` 行加目标行参与求值，替代每个公式都对 `900 × 5735` 全历史求值。
+- 对依赖有状态滚动核（pandas sum/corr、Kahan mean）浮点历史、会引发近 tie 排名翻转的 19 列保留全历史求值（`_FULL_PANEL_COLUMNS`），并在切片求值时继承全市场的 `_z_valid_cols` 掩码。
+- 20261218 全量快照构建：**145s 量级 → 45.3s**（8 workers，含面板加载与写盘）；产物 `temp/fd_test_round22/.../data.parquet` 与 round21 快照 **571 列逐位完全一致**（含全部 340 公式列），单日校验指标不变（exact 0.9778 / abs<0.005 0.9979，330/338 列）。

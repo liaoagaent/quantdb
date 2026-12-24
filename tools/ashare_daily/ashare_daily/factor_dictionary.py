@@ -21,6 +21,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from .factor_expr import compile_formula
 from .factor_expr_np import (
     FactorEvaluatorNP,
     _cumsum_rolling,
@@ -32,6 +33,149 @@ log = logging.getLogger("ashare_daily.factor_dictionary")
 
 SCHEMA_KEY = "6_ml_datasets/factor_dictionary"
 DEFAULT_LOOKBACK = 900
+# Extra rows kept before a formula's computed lookback to absorb internal
+# one-day shifts (PSY/BR) and rolling-kernel boundary effects.
+_SLICE_MARGIN = 2
+_LOOKBACK_INF = 10**9
+# Stateful rolling kernels (pandas rolling sum/corr, Kahan mean) carry tiny
+# floating-point history into each row.  A few formulas turn that into
+# near-tie cross-sectional rank flips; keep them on the full panel so their
+# values stay bit-identical to the full-history evaluation.
+_FULL_PANEL_COLUMNS = frozenset({
+    "JQ110_CCI_010",
+    "a158_CORR30",
+    "a158_STD5",
+    "f13_0221",
+    "feat_ar_mid_ma21",
+    "feat_ar_vw_ma21",
+    "feat_coin_ret_ac_ma21",
+    "feat_d1_dazzling_vol_mod_z",
+    "feat_dstd_amt_ma21",
+    "feat_patv_std",
+    "feat_plv_valley_n_ma21",
+    "feat_surge_volatility",
+    "feat_vol_ac1_b3",
+    "feat_vol_valley_ma21",
+    "feat_wq_a015",
+    "feat_wq_a029",
+    "feat_wq_a040",
+    "feat_wq_a045",
+    "feat_yyc_step_ma21",
+})
+_ROLL_WIN_ARGS = {
+    "sum": (1,),
+    "mean": (1,),
+    "std": (1,),
+    "stddev": (1,),
+    "decay": (1,),
+    "decaylinear": (1,),
+    "tsrank": (1,),
+    "ts_rank": (1,),
+    "pricerank": (1,),
+    "tsargmax": (1,),
+    "ts_argmax": (1,),
+    "tsargmin": (1,),
+    "ts_argmin": (1,),
+    "idxmax": (1,),
+    "idxmin": (1,),
+    "highday": (1,),
+    "lowday": (1,),
+    "qtl": (1,),
+    "quantile": (1,),
+    "reg": (1,),
+    "resi": (1,),
+    "ols_slope": (1,),
+    "skew": (1,),
+    "ma": (1,),
+    "moving_average": (1,),
+    "tsmin": (1,),
+    "tsmax": (1,),
+    "tssum": (1,),
+    "count": (1,),
+    "sumif": (1,),
+    "aroonup": (1,),
+    "boll_dn": (1,),
+    "cci": (3,),
+    "ar": (4,),
+    "br": (4,),
+    "psy": (1,),
+    "corr": (2,),
+    "correlation": (2,),
+    "cov": (2,),
+    "coviance": (2,),
+    "covariance": (2,),
+}
+_INF_HISTORY_FUNCS = frozenset({"ema", "ema_span", "sma", "mass", "psyma"})
+_ELEMENTWISE_FUNCS = frozenset({
+    "abs", "log", "ln", "sqrt", "power", "signedpower", "sign", "max2", "min2",
+    "greater", "and", "or", "if", "r", "rank", "z", "winsor_z", "scale",
+})
+
+
+def _const_int(node: Any) -> int | None:
+    if isinstance(node, tuple) and node and node[0] == "num":
+        return int(round(float(node[1])))
+    return None
+
+
+def _formula_lookback(node: Any) -> int:
+    """Estimate the minimum history rows needed for a formula AST.
+
+    Returns ``_LOOKBACK_INF`` when the formula contains recursive/exponential
+    operators or unknown functions; callers fall back to the full panel.
+    """
+    if not isinstance(node, tuple):
+        return 0
+    kind = node[0]
+    if kind in ("num", "var"):
+        return 0
+    if kind == "call":
+        fname = str(node[1]).lower()
+        args = node[2]
+        if fname in _INF_HISTORY_FUNCS:
+            return _LOOKBACK_INF
+        if fname in ("ref", "delay", "delta"):
+            n = _const_int(args[1]) if len(args) > 1 else None
+            if n is None:
+                return _LOOKBACK_INF
+            return _formula_lookback(args[0]) + max(0, n)
+        if fname == "rank" and len(args) >= 2:
+            w = _const_int(args[1])
+            if w is None:
+                return _LOOKBACK_INF
+            return _formula_lookback(args[0]) + max(0, w - 1)
+        if fname in ("max", "min") and len(args) >= 2:
+            w = _const_int(args[1])
+            if w is None:
+                return max((_formula_lookback(a) for a in args), default=0)
+            return _formula_lookback(args[0]) + max(0, w - 1)
+        if fname == "vosc":
+            if len(args) < 3:
+                return _LOOKBACK_INF
+            wins = [_const_int(args[1]), _const_int(args[2])]
+            if any(w is None for w in wins):
+                return _LOOKBACK_INF
+            data_lb = max((_formula_lookback(a) for a in args), default=0)
+            return data_lb + max(0, max(wins) - 1)
+        widx = _ROLL_WIN_ARGS.get(fname)
+        if widx is not None:
+            if max(widx) >= len(args):
+                return _LOOKBACK_INF
+            wins = [_const_int(args[i]) for i in widx]
+            if any(w is None for w in wins):
+                return _LOOKBACK_INF
+            data_lb = max((_formula_lookback(a) for a in args), default=0)
+            return data_lb + max(0, max(wins) - 1)
+        if fname in _ELEMENTWISE_FUNCS:
+            return max((_formula_lookback(a) for a in args), default=0)
+        return _LOOKBACK_INF
+    best = 0
+    for child in node[1:]:
+        if isinstance(child, tuple):
+            best = max(best, _formula_lookback(child))
+        elif isinstance(child, list):
+            best = max(best, max((_formula_lookback(x) for x in child), default=0))
+    return best
 VALUATION_FIELDS = [
     "total_mv",
     "float_mv",
@@ -577,11 +721,14 @@ COLUMN_FORMULA_OVERRIDES: dict[str, str] = {
 
 
 def _worker_init(panel_npz: str, cache_size: int) -> None:
-    global _G_EVAL, _G_LAST_IDX
+    global _G_EVAL, _G_VARS, _G_LAST_IDX, _G_T, _G_CACHE_SIZE
     vars_, dates, symbols = load_base_variables(panel_npz)
+    _G_VARS = vars_
     _G_EVAL = FactorEvaluatorNP(vars_, cache_size=cache_size)
     _G_SYMBOLS = symbols
-    _G_LAST_IDX = len(dates) - 1
+    _G_T = len(dates)
+    _G_LAST_IDX = _G_T - 1
+    _G_CACHE_SIZE = cache_size
 
 
 def _worker_eval(name: str) -> tuple[str, Any, str | None]:
@@ -592,10 +739,29 @@ def _worker_eval(name: str) -> tuple[str, Any, str | None]:
         formula = COLUMN_FORMULA_OVERRIDES.get(name) or str((meta or {}).get("formula") or "")
         if not formula.strip():
             return name, None, "missing formula"
-        res = _G_EVAL.evaluate(formula)
+        ast = compile_formula(formula)
+        lb = _formula_lookback(ast)
+        ev = _G_EVAL
+        if lb < _LOOKBACK_INF and name not in _FULL_PANEL_COLUMNS:
+            # Causal formulas only need their last ``lb + margin + 1`` rows.
+            start = max(0, _G_LAST_IDX - min(lb, _G_LAST_IDX) - _SLICE_MARGIN)
+            if start > 0:
+                sliced = {}
+                for key, arr in _G_VARS.items():
+                    if (
+                        isinstance(arr, np.ndarray)
+                        and arr.ndim >= 1
+                        and arr.shape[0] == _G_T
+                    ):
+                        sliced[key] = arr[start:]
+                    else:
+                        sliced[key] = arr
+                ev = FactorEvaluatorNP(sliced, cache_size=_G_CACHE_SIZE)
+                ev._z_valid_cols = _G_EVAL._z_valid_cols
+        res = ev.evaluate(ast)
         if isinstance(res, np.ndarray):
             if res.ndim == 2:
-                res = res[_G_LAST_IDX]
+                res = res[-1]
             return name, np.asarray(res, dtype=np.float64), None
         return name, np.full(len(_G_SYMBOLS), float(res), dtype=np.float64), None
     except Exception as exc:  # noqa: BLE001
