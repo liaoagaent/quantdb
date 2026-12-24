@@ -957,7 +957,7 @@ class FactorEvaluatorNP:
                 cen = ma[n - 1 :, c0:c1]
                 md = np.abs(v - cen[:, :, None]).mean(axis=2)
                 with np.errstate(divide="ignore", invalid="ignore"):
-                    res = (cur - cen) / (0.015 * md + 1e-12)
+                    res = (cur - cen) / (0.015 * md)
                 out[n - 1 :, c0:c1] = np.where(ok & np.isfinite(cen), res, np.nan).astype(np.float64)
             return out
         if f == "mass":

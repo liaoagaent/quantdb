@@ -222,3 +222,10 @@ $env:PYTHONPATH="tools\ashare_daily;."
 - 完整官方字段详情页 `factors-fields.html` 571/571 列逐列核对：`V5_FIELDS` 基准公式与文档完全一致；121 处生效差异均在 `COLUMN_FORMULA_OVERRIDES`（115 纯 `+1e-12→+1`、5 语法/别名/局部平滑、1 语义覆盖 `f13_0534` 且官方快照验证 exact=1.0）。明细见 `docs/factor_dictionary官方字段对照表_20261224.md` / `.csv`。
 - 修复 `AR` / `BR` / `BOLL_DN` 的 `min_periods` 从满窗 `n` 改为 `_mp(n)=floor(n/2)+1`：`JQ110_AR/ARBR/BR/boll_down` 4 列（688845.SH 边界）由 `nan_mismatch=1` 变为 **exact=1.0 / close=1.0 / maxdiff=0 / nan_mismatch=0**（四日均一致），`TDXGS_AR_26/BR_26` 无回归。
 - 20261218 round24：340 公式列完全匹配 **323 列**，剩余 exact<1.0 **17 列**（close<0.99 2 列），`nan_mismatch>0` **0 列**；默认 reference 已更新为 `temp/fd_test_round24`。
+
+
+## 15. 2026-12-24 CCI 去人工 epsilon（round25）
+
+- 按官方 CCI 公式 `(TYP-MA)/(0.015*AVEDEV)` 去掉 `factor_expr_np.py` 中 CCI 分母的人工 `+1e-12`。
+- `JQ110_CCI_010` 四日全部达到 `exact=1.0 / close=1.0 / maxdiff=0 / nan_mismatch=0`。
+- 20261218 round25：完全匹配 **324 列**，剩余 exact<1.0 **16 列**（close<0.99 仅 `feat_wq_a045`、`feat_vol_ac1_b3` 2 列）；ref 更新为 `temp/fd_test_round25`。

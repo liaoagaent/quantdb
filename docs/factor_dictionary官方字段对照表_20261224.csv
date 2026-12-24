@@ -257,7 +257,7 @@ JQ110_52week_rank,公式扩展列,是,JQ110 52week_rank MOMENTUM,反向,"PriceRa
 JQ110_AR,公式扩展列,是,JQ110 AR EMOTION,反向,"AR($open, $close, $high, $low, 20)","AR($open, $close, $high, $low, 20)","AR($open, $close, $high, $low, 20)",否,一致,,,完全匹配,1.0,1.0,0.0,0.0,0
 JQ110_ARBR,公式扩展列,是,JQ110 ARBR EMOTION,反向,"AR($open,$close,$high,$low,20)/(BR($open,$close,$high,$low,20)+1e-12)","AR($open,$close,$high,$low,20)/(BR($open,$close,$high,$low,20)+1e-12)","AR($open,$close,$high,$low,20) / (BR($open,$close,$high,$low,20) + 1)",是,Override差异,smoothing_1e-12_to_1,仅将 +1e-12 改为 +1,完全匹配,1.0,1.0,0.0,0.0,0
 JQ110_BR,公式扩展列,是,JQ110 BR EMOTION,反向,"BR($open, $close, $high, $low, 20)","BR($open, $close, $high, $low, 20)","BR($open, $close, $high, $low, 20)",否,一致,,,完全匹配,1.0,1.0,0.0,0.0,0
-JQ110_CCI_010,公式扩展列,是,JQ110 CCI_010 MOMENTUM,反向,"CCI($close, $high, $low, 10)","CCI($close, $high, $low, 10)","CCI($close, $high, $low, 10)",否,一致,,,非完全匹配(exact<1.0),0.999,1.0,0.0,1.52587890625e-05,0
+JQ110_CCI_010,公式扩展列,是,JQ110 CCI_010 MOMENTUM,反向,"CCI($close, $high, $low, 10)","CCI($close, $high, $low, 10)","CCI($close, $high, $low, 10)",否,一致,,,完全匹配,1.0,1.0,0.0,0.0,0
 JQ110_DAVOL_10,公式扩展列,是,JQ110 DAVOL_10 EMOTION,反向,"Mean($volume,10)/(Mean($volume,120)+1e-12)","Mean($volume,10)/(Mean($volume,120)+1e-12)","Mean($volume,10)/(Mean($volume,120)+1e-12)",否,一致,,,完全匹配,1.0,1.0,5.960464477539063e-08,3.814697265625e-06,0
 JQ110_DAVOL_20,公式扩展列,是,JQ110 DAVOL_20 EMOTION,反向,"Mean($volume,20)/(Mean($volume,120)+1e-12)","Mean($volume,20)/(Mean($volume,120)+1e-12)","Mean($volume,20)/(Mean($volume,120)+1e-12)",否,一致,,,完全匹配,1.0,1.0,1.1920928955078125e-07,2.384185791015625e-06,0
 JQ110_EMA5,公式扩展列,是,JQ110 EMA5 TECHNICAL,反向,"EMA($close, 5)","EMA($close, 5)","EMA($close, 5)",否,一致,,,完全匹配,1.0,1.0,0.0,0.0,0
