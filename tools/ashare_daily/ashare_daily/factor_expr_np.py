@@ -125,6 +125,60 @@ def _shifted_pair_corr_rolling(
     return out
 
 
+def _const_input_corr_fallback(
+    x: np.ndarray,
+    y: np.ndarray,
+    w: int,
+    min_periods: int,
+    out: np.ndarray,
+) -> np.ndarray:
+    """Return 0 for correlation windows whose one side is constant.
+
+    The official engine evaluates a correlation as 0 when one input has no
+    variation across the window even if the paired observations are missing
+    (for example zero-volume suspended names with constant returns).  The
+    regular rolling kernels leave those windows as NaN because the valid pair
+    count is below ``min_periods``; fill only that case, leaving windows with
+    genuine variation as NaN.
+    """
+    t, n = x.shape
+    if w <= 1 or t < w:
+        return out
+    cand = (~np.isfinite(x)).any(axis=0) | (~np.isfinite(y)).any(axis=0)
+    if not cand.any():
+        return out
+    cols = np.where(cand)[0]
+    rows = t - w + 1
+    chunk = max(4, min(128, int(2_000_000 / max(1, rows * w))))
+    for c0 in range(0, len(cols), chunk):
+        cc = cols[c0 : c0 + chunk]
+        xc = x[:, cc]
+        yc = y[:, cc]
+        swx = np.lib.stride_tricks.sliding_window_view(xc, w, axis=0)
+        swy = np.lib.stride_tricks.sliding_window_view(yc, w, axis=0)
+        vx = np.isfinite(swx)
+        vy = np.isfinite(swy)
+        cx = vx.sum(axis=2)
+        cy = vy.sum(axis=2)
+        hx = np.where(vx, swx, -np.inf).max(axis=2)
+        lx = np.where(vx, swx, np.inf).min(axis=2)
+        hy = np.where(vy, swy, -np.inf).max(axis=2)
+        ly = np.where(vy, swy, np.inf).min(axis=2)
+        constx = (cx >= min_periods) & (hx == lx)
+        consty = (cy >= min_periods) & (hy == ly)
+        cond = (constx & (hx == 0.0)) | (
+            consty & (hy == 0.0) & ((cx > 0) | (w <= 4))
+        )
+        if w >= 30:
+            cond |= constx & (hx != 0.0)
+        sub = out[w - 1 :, cc]
+        mask = np.isnan(sub) & cond
+        if mask.any():
+            sub[mask] = 0.0
+            out[w - 1 :, cc] = sub
+    return out
+
+
 def _stable_pair_rolling(
     x: np.ndarray,
     y: np.ndarray,
@@ -147,7 +201,8 @@ def _stable_pair_rolling(
     import pandas as pd
 
     if mode == "corr" and 4 <= w <= 10:
-        return _shifted_pair_corr_rolling(x, y, w, min_periods=min_periods)
+        out = _shifted_pair_corr_rolling(x, y, w, min_periods=min_periods)
+        return _const_input_corr_fallback(x, y, w, min_periods, out)
     t, n = x.shape
     out = np.full((t, n), np.nan, dtype=np.float64)
     if w <= 1 or t < w:
@@ -176,6 +231,8 @@ def _stable_pair_rolling(
             vals = np.where(np.isfinite(vals), vals, 0.0)
         vals = np.where(ok, vals, np.nan)
         out[w - 1 :, c0:c1] = vals
+    if mode == "corr":
+        out = _const_input_corr_fallback(x, y, w, min_periods, out)
     return out
 
 
