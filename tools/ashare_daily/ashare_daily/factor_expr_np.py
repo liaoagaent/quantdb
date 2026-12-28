@@ -10,7 +10,8 @@ window length counts valid observations).  The parser is shared with
 from __future__ import annotations
 
 import math
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 
@@ -131,6 +132,8 @@ def _const_input_corr_fallback(
     w: int,
     min_periods: int,
     out: np.ndarray,
+    *,
+    check_rolling_std: bool = False,
 ) -> np.ndarray:
     """Return 0 for correlation windows whose one side is constant.
 
@@ -173,6 +176,18 @@ def _const_input_corr_fallback(
             cond |= constx & (hx != 0.0)
         sub = out[w - 1 :, cc]
         mask = np.isnan(sub) & cond
+        if check_rolling_std and mask.any():
+            # A suspended stock can have volume but no VWAP. V5 tests the
+            # unpaired rolling std, whose accumulated variance can stay
+            # nonzero even after the last four volumes have become zero.
+            import pandas as pd
+
+            selected = mask.any(axis=0)
+            zero = np.zeros((rows, int(selected.sum())), dtype=bool)
+            for values in (xc, yc):
+                std = pd.DataFrame(values[:, selected]).rolling(w, min_periods)
+                zero |= std.std().to_numpy()[w - 1 :] == 0
+            mask[:, selected] &= zero
         if mask.any():
             sub[mask] = 0.0
             out[w - 1 :, cc] = sub
@@ -187,6 +202,7 @@ def _stable_pair_rolling(
     *,
     min_periods: int,
     ddof: int = 1,
+    use_shifted: bool = True,
 ) -> np.ndarray:
     """Numerically stable rolling covariance/correlation.
 
@@ -200,7 +216,7 @@ def _stable_pair_rolling(
     """
     import pandas as pd
 
-    if mode == "corr" and 4 <= w <= 10:
+    if use_shifted and mode == "corr" and 4 <= w <= 10:
         out = _shifted_pair_corr_rolling(x, y, w, min_periods=min_periods)
         return _const_input_corr_fallback(x, y, w, min_periods, out)
     t, n = x.shape
@@ -214,9 +230,7 @@ def _stable_pair_rolling(
         yp = pd.DataFrame(y[:, c0:c1])
         roll = xp.rolling(w, min_periods=min_periods)
         if mode == "corr":
-            # Official Pearson correlation uses population variance scaling
-            # (ddof=0); using ddof=1 changes only near-collinear tie rounding.
-            vals = roll.corr(yp, ddof=0).to_numpy(dtype=np.float64)
+            vals = roll.corr(yp, ddof=ddof).to_numpy(dtype=np.float64)
         else:
             vals = roll.cov(yp).to_numpy(dtype=np.float64)
         vals = vals[w - 1 :]
@@ -234,7 +248,9 @@ def _stable_pair_rolling(
         vals = np.where(ok, vals, np.nan)
         out[w - 1 :, c0:c1] = vals
     if mode == "corr":
-        out = _const_input_corr_fallback(x, y, w, min_periods, out)
+        out = _const_input_corr_fallback(
+            x, y, w, min_periods, out, check_rolling_std=not use_shifted
+        )
     return out
 
 
@@ -378,6 +394,8 @@ def _pd_rolling(x: np.ndarray, w: int, kind: str, *, min_periods: int, q: float 
     r = df.rolling(w, min_periods=min_periods)
     if kind == "rank":
         res = r.rank(pct=True)
+    elif kind == "mean":
+        res = r.mean()
     elif kind == "quantile":
         res = r.quantile(q if q is not None else 0.5)
     elif kind == "max":
@@ -480,10 +498,9 @@ def _obs_rolling_prefix(
             prev_rows[nz] = ord_rows[prev_ord[nz], cvo[nz]]
         end_idx = tvo + 1
         start_idx = prev_rows + 1
-        cc = xc.shape[1]
 
         def prefix(a: np.ndarray) -> np.ndarray:
-            p = np.empty((t + 1, cc), dtype=np.float64)
+            p = np.empty((t + 1, a.shape[1]), dtype=np.float64)
             p[0] = 0.0
             np.cumsum(a, axis=0, out=p[1:])
             return p
@@ -589,7 +606,7 @@ def _window_apply(
             cen = center[:, c0:c1][tvo, cvo]
         res = reducer(vals, yvals, cur, cen)
         if returns_tuple:
-            for o, rvals in zip(outs, res):
+            for o, rvals in zip(outs, res, strict=True):
                 o[tvo, c0 + cvo] = rvals.astype(np.float64)
         else:
             outs[tvo, c0 + cvo] = res.astype(np.float64)
@@ -608,18 +625,26 @@ class FactorEvaluatorNP:
         *,
         universe_mask: np.ndarray | None = None,
         cache_size: int = 64,
+        factor_dictionary: bool = False,
+        full_history: bool = False,
     ):
         self.vars: dict[str, np.ndarray] = {
             k.lower(): v for k, v in variables.items()
         }
         self.template = next(iter(self.vars.values()))
         self.universe_mask = universe_mask
-        # Symbols with no valid return observation at all are not part of the
-        # cross-sectional standardisation universe (official factor engine
-        # drops them before Z-score moments/tail clipping).
+        self.factor_dictionary = factor_dictionary
+        self.full_history = full_history
+        # The dictionary already selects its universe before formula slicing.
+        # A first-day listing can have a price without a valid return.
         self._z_valid_cols: np.ndarray | None = None
         ret = self.vars.get("ret")
-        if isinstance(ret, np.ndarray) and ret.ndim == 2 and ret.shape[1] == self.template.shape[1]:
+        if (
+            not factor_dictionary
+            and isinstance(ret, np.ndarray)
+            and ret.ndim == 2
+            and ret.shape[1] == self.template.shape[1]
+        ):
             keep = np.isfinite(ret).any(axis=0)
             if not keep.all():
                 self._z_valid_cols = keep
@@ -830,6 +855,10 @@ class FactorEvaluatorNP:
         if f == "mean":
             x = np.asarray(args[0], dtype=np.float64)
             w = _win(args[1])
+            if self.factor_dictionary:
+                # pandas keeps separate compensation for additions/removals.
+                # This matters for comparisons at the moving average.
+                return _pd_rolling(x, w, "mean", min_periods=_mp(w))
             return _cumsum_rolling(x, w, "mean", min_periods=_mp(w))
         if f in {"std", "stddev"}:
             x = np.asarray(args[0], dtype=np.float64)
@@ -839,7 +868,11 @@ class FactorEvaluatorNP:
             x = np.asarray(args[0], dtype=np.float64)
             y = np.asarray(args[1], dtype=np.float64)
             w = _win(args[2])
-            return _cumsum_rolling(x, w, "corr", y=y, min_periods=_mp2(w), ddof=1)
+            return _stable_pair_rolling(
+                x, y, w, "corr", min_periods=_mp2(w),
+                ddof=1 if self.factor_dictionary else 0,
+                use_shifted=not self.full_history,
+            )
         if f == "cov":
             x = np.asarray(args[0], dtype=np.float64)
             y = np.asarray(args[1], dtype=np.float64)
@@ -925,7 +958,15 @@ class FactorEvaluatorNP:
         if f == "scale":
             x = np.asarray(args[0], dtype=np.float64)
             k = float(args[1]) if len(args) > 1 else 1.0
-            s = np.nansum(np.abs(x), axis=1, keepdims=True)
+            values = x
+            if self.universe_mask is not None:
+                # Removing inactive columns before the reduction preserves
+                # the summation order of a compact panel. NaN padding changes
+                # floating-point ties in the following cross-sectional rank.
+                x = np.where(self.universe_mask, x, np.nan)
+                active = np.broadcast_to(self.universe_mask, x.shape).any(axis=0)
+                values = np.ascontiguousarray(x[:, active])
+            s = np.nansum(np.abs(values), axis=1, keepdims=True)
             with np.errstate(divide="ignore", invalid="ignore"):
                 return np.where(s > 0, x / s * k, np.nan).astype(np.float64)
         if f in {"tsmin", "tsmax", "tssum"}:
@@ -1002,7 +1043,13 @@ class FactorEvaluatorNP:
                 _win(args[3]),
             )
             typ = ((high + low + cls) / 3.0).astype(np.float64)
-            ma = _cumsum_rolling(typ, n, "mean", min_periods=n)
+            # A tiny difference in the rolling center survives the subtraction
+            # when today's typical price is almost exactly the mean.
+            ma = (
+                _pd_rolling(typ, n, "mean", min_periods=n)
+                if self.factor_dictionary and self.full_history
+                else _cumsum_rolling(typ, n, "mean", min_periods=n)
+            )
             t, cols = typ.shape
             out = np.full((t, cols), np.nan, dtype=np.float64)
             chunk = max(1, min(128, int(2_000_000 / max(1, t * n))))
@@ -1031,10 +1078,61 @@ class FactorEvaluatorNP:
             alpha = 2.0 / (n1 + 1.0)
             e1 = _obs_ewm(hl, alpha)
             e2 = _obs_ewm(e1, alpha)
-            ratio = np.where(
-                np.isfinite(hl), e1 / (e2 + 1e-12), np.nan
-            ).astype(np.float64)
+            # MASS uses the unshifted second EMA. Adding epsilon can change
+            # the final float32 value even on a nonzero trading range.
+            denominator = (
+                np.where(e2 != 0, e2, np.nan) if self.factor_dictionary
+                else e2 + 1e-12
+            )
+            ratio = np.where(np.isfinite(hl), e1 / denominator, np.nan)
             return _cumsum_rolling(ratio, n2, "sum", min_periods=_mp(n2))
+        if f == "maemv":
+            # QuantDB's MAEMV(high, low, volume, n, m) resolves to
+            # MA(EMA_SPAN(high - low, n), m) on the ETF panel.
+            high = np.asarray(args[0], dtype=np.float64)
+            low = np.asarray(args[1], dtype=np.float64)
+            n = _win(args[3])
+            m = _win(args[4])
+            hl = (high - low).astype(np.float64)
+            inner = _obs_ewm(hl, 2.0 / (n + 1.0))
+            return _pd_rolling(inner, m, "mean", min_periods=_mp(m))
+        if f in {"pdi", "mdi"}:
+            # TDXGS PDI/MDI: SMA(X, n, m) uses alpha = m / n (Chinese SMA),
+            # and MAX over true-range components ignores missing values
+            # (np.fmax), matching the official ETF engine.
+            cls = np.asarray(args[0], dtype=np.float64)
+            high = np.asarray(args[1], dtype=np.float64)
+            low = np.asarray(args[2], dtype=np.float64)
+            n = _win(args[3])
+            m = _win(args[4])
+            prev_c = np.full_like(cls, np.nan)
+            prev_c[1:] = cls[:-1]
+            prev_h = np.full_like(high, np.nan)
+            prev_h[1:] = high[:-1]
+            prev_l = np.full_like(low, np.nan)
+            prev_l[1:] = low[:-1]
+            tr = np.fmax.reduce(
+                [high - low, np.abs(high - prev_c), np.abs(low - prev_c)]
+            ).astype(np.float64)
+            hd = high - prev_h
+            ld = prev_l - low
+            if f == "pdi":
+                raw = np.where(
+                    np.isfinite(hd) & np.isfinite(ld) & (hd > 0) & (hd > ld),
+                    hd,
+                    0.0,
+                )
+            else:
+                raw = np.where(
+                    np.isfinite(hd) & np.isfinite(ld) & (ld > 0) & (ld > hd),
+                    ld,
+                    0.0,
+                )
+            alpha = float(m) / float(n)
+            num = _obs_ewm(raw.astype(np.float64), alpha)
+            den = _obs_ewm(tr, alpha)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return (100.0 * num / den).astype(np.float64)
         if f == "aroonup":
             x = np.asarray(args[0], dtype=np.float64)
             n = _win(args[1])
@@ -1137,7 +1235,7 @@ class FactorEvaluatorNP:
     def _window_tsrank(self, x: np.ndarray, w: int) -> np.ndarray:
         return _pd_rolling(x, w, "rank", min_periods=_mp(w))
 
-    def _reg(self, x: np.ndarray, w: int) -> "_RegNP":
+    def _reg(self, x: np.ndarray, w: int) -> _RegNP:
         if w <= 1 or x.shape[0] < w:
             nan = np.full(x.shape, np.nan, dtype=np.float64)
             return _RegNP(nan, nan.copy(), nan.copy())
@@ -1160,7 +1258,7 @@ class FactorEvaluatorNP:
             with np.errstate(divide="ignore", invalid="ignore"):
                 rsqr = (w * sxy - sx * sy) ** 2 / (denom * (w * syy - sy * sy))
             resid = v[:, :, -1] - (intercept + slope * w)
-            for o, arr in zip(outs, (slope, rsqr, resid)):
+            for o, arr in zip(outs, (slope, rsqr, resid), strict=True):
                 o[w - 1 :, c0:c1] = np.where(ok, arr, np.nan).astype(np.float64)
         return _RegNP(outs[0], outs[1], outs[2])
 

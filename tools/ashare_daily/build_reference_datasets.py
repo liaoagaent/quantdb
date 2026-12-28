@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ashare_daily.etf_adjust import build_etf_adjust_factors  # noqa: E402
@@ -130,7 +131,7 @@ def main() -> int:
             bak = client.bak_daily(trade_date, refresh=args.refresh)
             area_map = {
                 str(code).upper(): str(area).strip()
-                for code, area in zip(bak["ts_code"], bak["area"])
+                for code, area in zip(bak["ts_code"], bak["area"], strict=True)
                 if pd.notna(area) and str(area).strip()
             }
         except Exception as exc:  # pragma: no cover
@@ -163,6 +164,11 @@ def main() -> int:
             tushare_root=args.tushare_root,
             write=write,
             em_offline=not args.em_online,
+            official_root=REPO_ROOT
+            / "data"
+            / "quantdb"
+            / "3_financial_data"
+            / "etf_adjust_factors",
         )
         log.info("%s", json.dumps(stats, ensure_ascii=False))
         results.append(stats)

@@ -95,8 +95,11 @@ def _build_frames(
         # our .img order-book volumes are in lots; Wind-compatible units are shares
         snap[f"ask_vol{i}"] = img[f"ask_vol_{i}"].to_numpy(dtype=float) * 100.0
         snap[f"bid_vol{i}"] = img[f"bid_vol_{i}"].to_numpy(dtype=float) * 100.0
-    offset = recover_shares(snap, tck, img, ts)
+    updates = [] if StockCodeUtil.exchange(symbol or "") == "SZ" else None
+    offset = recover_shares(snap, tck, img, ts, sz_updates=updates)
     snap = snap.drop_duplicates("seconds", keep="last")
+    if updates:
+        snap = pd.concat([snap, pd.DataFrame(updates)], ignore_index=True).sort_values("seconds")
     if overlay is not None:
         snap = overlay(snap.copy())
     snap = prepare_snapshot_frame(

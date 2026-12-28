@@ -23,7 +23,7 @@ tools/ashare_daily/
   fetch_fin_announcements.py    # 公告日期缓存（Tushare API / EastMoney）
   validate_fin_sources.py       # TDX / Tushare / EastMoney 对官方历史逐列核对
   validate_reference_sources.py # 基础快照/板块/指数权重/ETF复权因子 对官方核对
-  validate_factor_dictionary.py # factor_dictionary 571 列快照对官方 20261218 核对
+  validate_factor_dictionary.py # factor_dictionary 571 列快照按日期对官方核对
   validate_factor_dictionary_multiday.py # factor_dictionary 多日快照一致性校验（默认 20261215~18）
   validate_etf_factors.py     # etf_factors 288 列快照对官方 20261218 核对
   build_reference_datasets.py   # 基础快照/板块/指数权重/ETF复权因子/因子字典/ETF因子 CLI
@@ -176,6 +176,24 @@ rustc --crate-type cdylib -O -C target-cpu=native "$ref/moments.rs" -o "$ref/_mo
 ```
 
 Linux 和 macOS 分别输出同目录的 `_moments.so` 和 `_moments.dylib`。
+
+## 单独补齐 factor_dictionary
+
+在项目根目录用 PowerShell 运行。日常只需重复执行 `--since`，已有影子分区会跳过。按日重算时用 `--date`。
+
+日更默认使用 1,300 个自然日内有行情的股票。复核 20261124 至 20261217 的旧快照时，给构建和多日校验命令都加 `--universe-days 90`，只缩小股票池，保留完整滚动历史。该参数不会自动按日期切换。技术指标历史收盘价可辅助修复部分后复权日线，缺失时沿用日线修复结果，带自建来源标记的技术指标分区不作为独立复权依据。
+
+```powershell
+$env:PYTHONPATH = "tools\ashare_daily;."
+.venv\Scripts\python.exe -m ashare_daily.factor_dictionary --since 20261221 --workers 5 --cache-size 8
+.venv\Scripts\python.exe -m ashare_daily.factor_dictionary --date 20261218 --out-root temp/fd_check --workers 5 --cache-size 8
+.venv\Scripts\python.exe tools/ashare_daily/validate_factor_dictionary.py --date 20261218 --src temp/fd_check/factor_dictionary/dt=20261218/data.parquet
+```
+
+- 默认写入 `data/ashare_build/reference/6_ml_datasets/factor_dictionary/dt=YYYYMMDD/data.parquet`。每行含股票代码、230 个基础字段（含日期）和 340 个公式字段。Parquet 元数据记录自建标记。官方分区仅用于独立校验。
+- `--since` 从指定日期起扫描本地未复权日线，检查后复权日线、指数、估值和 L1/L2。缺失项列在 `pending`，此时退出码为 2。先按交易日顺序用 `run_daily.py` 准备上游，再重复补齐。历史缺口或公式计算失败会中止构建，原文件保持不变。
+- `run_daily.py` 与 `update_reference.py --datasets factor_dictionary --date YYYYMMDD` 沿用 QuantDB 正式目录，默认跳过已有分区。若要等官方数据到达后比对，保持影子目录独立，可在全量日更时加 `--skip-factor-dictionary`。已写入自建标记的文件不能作为官方基准。
+- 缓存上限默认为 900 个交易日，公式计算从目标日往前 1,300 个自然日的首个交易日开始。数据根目录、交易日列表或源文件更新时间变化会触发重建，手动刷新用 `--refresh-panel`。多日验证逐日独立加载面板，旧股票池可用 `validate_factor_dictionary_multiday.py --universe-days 90` 单独复核。
 
 ## 数据目录约定
 

@@ -77,6 +77,20 @@ def test_compressed_auction_heartbeat_not_a_second_print():
     assert out.seconds.max() == 34000
 
 
+def test_late_trading_clock_advances_lunch_count_without_moving_quotes():
+    from ashare_daily.snapshot_clock import _lunch_grid
+
+    early = _lunch_grid(30, 8, 234)
+    late = _lunch_grid(30, 8, 249)
+    assert len(early) == 178
+    assert len(late) == 179
+    assert np.array_equal(early, late[1:])
+    assert np.array_equal(late, _lunch_grid(30, 8, 24, delayed=True))
+    assert len(_lunch_grid(30, 3, 14, delayed=True)) == 177
+    assert len(_lunch_grid(30, 15, 14, delayed=True)) == 180
+    assert len(_lunch_grid(60, 6, 144, delayed=True)) == 87
+
+
 def test_sh_heartbeat_does_not_duplicate_late_real_quote():
     data = pd.DataFrame(
         {"seconds": [31513, 33302, 33314, 33345], "volume": [0, 1, 2, 3]}

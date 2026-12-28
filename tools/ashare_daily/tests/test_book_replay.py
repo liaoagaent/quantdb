@@ -178,6 +178,74 @@ def test_auction_uses_only_qualifying_orders_at_each_cut():
     assert replay._auction(events, prices, cuts, False).tolist() == [105, 52, 105]
 
 
+def test_count_change_needs_a_visible_price_and_unchanged_book():
+    marks = np.array([34200000, 34206000])
+    times = 34200000 + np.array([500, 700, 1500])
+    states = np.array([[0, 500, 400], [0, 400, 400], [0, 300, 400], [0, 500, 400]])
+    new = np.array([False, False, True])
+    raw = states[[0, 3]]
+    books = [(np.array([[120, 119], [120, 119]]), None, None)]
+
+    def cuts(prices):
+        bid = (np.arange(3), np.array(prices), np.array([-100, -100, 200]))
+        return replay._missing_sz_cuts(times, marks, 0, states, raw, new, [bid], books)
+
+    assert cuts([120, 120, 120]) == [(0, 34203, None)]
+    assert not cuts([118, 118, 118])
+    assert not cuts([120, 120, 119])
+    assert not cuts([0, 0, 0])
+
+
+def test_changed_quote_requires_matching_neighbors_and_quiet_boundary():
+    marks = np.array([34200000, 34206000])
+    times = 34200000 + np.array([500, 4000])
+    states = np.array([[0, 200, 300], [100, 100, 200], [100, 100, 250]])
+    raw = states[[0, 2]]
+
+    def cuts():
+        return replay._missing_sz_cuts(
+            times, marks, 0, states, raw, np.array([False, True]), [], []
+        )
+
+    assert cuts() == [(0, 34203, 1)]
+    raw[1, 1] += 1
+    assert not cuts()
+    raw[1, 1] -= 1
+    times[0] = 34202990
+    assert not cuts()
+    times[0] = 34200500
+    times[1] = 34203010
+    assert not cuts()
+
+
+def test_rebuild_gap_preserves_cumulative_prints_and_only_live_levels():
+    snap = pd.DataFrame({"seconds": [34200], "cum_volume": [0], "price": [10.0]})
+    bid = (
+        np.array([0, 1, 3]),
+        np.array([98000, 99000, 99000]),
+        np.array([50, 120, -100]),
+    )
+    ask = (
+        np.array([2, 3, 4]),
+        np.array([101000, 101000, 102000]),
+        np.array([200, -100, 300]),
+    )
+    trade = np.array([False, False, False, True, False])
+    price = np.array([98000, 99000, 101000, 100000, 102000])
+    states = np.zeros((6, 3), dtype=int)
+    states[4:, 0] = 100
+    row = replay._restore_quote(snap, 0, 34203, 4, [bid, ask], states, trade, price)
+    assert (row["price"], row["cum_volume"]) == (10.0, 100)
+    assert (row["bid_price1"], row["bid_vol1"], row["bid_vol2"]) == (9.9, 20, 50)
+    assert (row["ask_price1"], row["ask_vol1"], row["ask_vol2"]) == (10.1, 100, 0)
+    assert snap.cum_volume.item() == 0
+    bid[2][2] = -121
+    assert (
+        replay._restore_quote(snap, 0, 34203, 4, [bid, ask], states, trade, price)
+        is None
+    )
+
+
 def test_clock_fit_uses_last_included_and_first_excluded_trade():
     marks = np.array([34200000, 34203000, 34206000])
     trades = np.array([34200140, 34200150, 34203100, 34203200])

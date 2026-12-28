@@ -31,6 +31,7 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOL_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(TOOL_DIR))
 sys.path.insert(0, str(TOOL_DIR / "ashare_daily"))
 
@@ -213,7 +214,8 @@ def run(
     if not skip_l2:
         targets.append("6_ml_datasets/l1_l2_factors")
     if not skip_reference:
-        if not skip_factor_dictionary:
+        fd = report["steps"]["reference_post"]["datasets"].get("factor_dictionary")
+        if fd and not fd.get("skipped") and not fd.get("error"):
             targets.append("6_ml_datasets/factor_dictionary")
         if not skip_etf_factors:
             targets.append("6_ml_datasets/etf_factors")
@@ -291,7 +293,8 @@ def main() -> int:
         ad.mkdir(parents=True, exist_ok=True)
         d = str(args.date).replace("-", "")[:8]
         (ad / f"run_dt={d}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
-    return 0
+    post = rep["steps"].get("reference_post", {}).get("datasets", {})
+    return 1 if post.get("factor_dictionary", {}).get("error") else 0
 
 
 if __name__ == "__main__":

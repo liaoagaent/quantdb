@@ -255,7 +255,99 @@ def _resolve_ties(states, raw, target, cut, regular, sides, books):
         volume[q[best]] = v[best]
 
 
-def recover_shares(snap, tck, img, seconds):
+def _missing_sz_cuts(times, marks, offset, states, raw, new, sides, books):
+    """Find missing SZ updates. A None cut means only the order count changed."""
+    if len(marks) < 2 or (np.diff(marks) < 0).any():
+        return []
+    grid = np.r_[34203000:41400000:3000, 46803000:53820000:3000]
+    pos = marks.searchsorted(grid, "right") - 1
+    keep = (pos >= 0) & (pos + 1 < len(marks)) & (marks[pos] < grid)
+    keep &= grid - marks[pos] < 60000
+    grid, pos = grid[keep], pos[keep]
+    hi = times.searchsorted(grid + offset, "right")
+    lo = times.searchsorted(grid + offset - 3000, "right")
+    # Same cumulative trades and resting shares on both sides, before
+    # and after the three-second interval, as on the preceding raw quote.
+    before = (states[lo] == raw[pos]).all(axis=1)
+    same = (states[hi] == raw[pos]).all(axis=1)
+    result = []
+    for j in np.flatnonzero(before & same & (hi - lo >= 3)):
+        a, b = lo[j], hi[j]
+        if 2 * new[a:b].sum() == b - a:
+            continue
+        # A replacement at another price or outside the displayed levels
+        # cannot justify carrying this book. Require a single visible level
+        # accounting for every event and zero net change in shares.
+        for (rows, price, delta), (levels, _, _) in zip(sides, books, strict=True):
+            start, end = rows.searchsorted([a, b])
+            if end - start != b - a:
+                continue
+            p = price[start]
+            if (
+                p > 0
+                and p in levels[pos[j]]
+                and (price[start:end] == p).all()
+                and delta[start:end].sum() == 0
+            ):
+                result.append((pos[j], grid[j] // 1000, None))
+                break
+    # A feed gap can also hide a changed book. Require the next actual
+    # quote to confirm the replay. Avoid ambiguous boundary messages.
+    for j in np.flatnonzero(before & ~same & (hi > lo)):
+        nxt = pos[j] + 1
+        if marks[nxt] - grid[j] >= 60000:
+            continue
+        at = grid[j] + offset
+        end = times.searchsorted(marks[nxt] + offset, "right")
+        if at - times[hi[j] - 1] < 100 or (
+            hi[j] < len(times) and times[hi[j]] - at < 100
+        ):
+            continue
+        if np.array_equal(states[end], raw[nxt]):
+            result.append((pos[j], grid[j] // 1000, hi[j]))
+    return result
+
+
+def _live_depth(events, cut, bid):
+    """Aggregate the live book up to an event boundary in exchange price order."""
+    ix, price, delta = events
+    end = ix.searchsorted(cut)
+    levels, codes = np.unique(price[:end], return_inverse=True)
+    quantity = np.zeros(len(levels), dtype=np.int64)
+    np.add.at(quantity, codes, delta[:end])
+    if (quantity < 0).any() or ((levels <= 0) & (quantity > 0)).any():
+        return None
+    live = np.flatnonzero(quantity > 0)
+    if bid:
+        live = live[::-1]
+    return levels[live[:10]] / 10000, quantity[live[:10]]
+
+
+def _restore_quote(snap, previous, second, cut, sides, states, trade, price):
+    row = snap.iloc[previous].to_dict()
+    row["seconds"] = float(second)
+    if cut is None:
+        return row
+    row["cum_volume"] = float(states[cut, 0])
+    if row["cum_volume"] != snap.cum_volume.iloc[previous]:
+        fills = price[:cut][trade[:cut]] / 10000
+        if not len(fills):
+            return None
+        row.update(price=fills[-1], high=fills.max(), low=fills.min())
+    for side, events in zip(("bid", "ask"), sides, strict=True):
+        depth = _live_depth(events, cut, side == "bid")
+        if depth is None:
+            return None
+        prices, volumes = depth
+        for k in range(10):
+            row[f"{side}_price{k + 1}"] = prices[k] if k < len(prices) else 0.0
+            row[f"{side}_vol{k + 1}"] = float(volumes[k]) if k < len(prices) else 0.0
+    if 0 < row["ask_price1"] <= row["bid_price1"]:
+        return None
+    return row
+
+
+def recover_shares(snap, tck, img, seconds, *, sz_updates=None):
     """Refine share counts in-place only if replay agrees with reported lots."""
     if not set(_TOTALS).issubset(img) or len(img) == 0 or tck.empty:
         return
@@ -334,4 +426,13 @@ def recover_shares(snap, tck, img, seconds):
             if recovered is not None:
                 old[i] = recovered
         snap[cols] = old
+    if sz_updates is not None:
+        for previous, second, at in _missing_sz_cuts(
+            times, marks, offset, states, raw, new, sides, books
+        ):
+            row = _restore_quote(
+                snap, previous, second, at, sides, states, trade, price
+            )
+            if row is not None:
+                sz_updates.append(row)
     return offset

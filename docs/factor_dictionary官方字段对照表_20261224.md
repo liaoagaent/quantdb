@@ -1,7 +1,7 @@
 # factor_dictionary 官方字段定义对照表（2026-12-24）
 
 - 文档来源：<https://www.quantdb.cn/docs/factors-fields.html>（`factors.html` 的字段详情专用页；本地快照 `temp/quantdb_factors_fields.html`）
-- 校验快照：`temp/factor_dictionary_validate_round26.json`（对应 20261218 快照 round26；已含 AR/BR/BOLL_DN 半窗 min_periods、CCI 去人工 epsilon、DECAY 未归一化整数权重修复）
+- 校验使用 20261218 官方分区与 round33 影子输出，详见 `temp/factor_dictionary_validate_round33.json`。下文 exact 指绝对误差 < 1e-5 的比例。
 - 全量 571 列逐列明细（含文档公式、V5 基准公式、生效公式、Override 类型、残差指标）：同目录 `factor_dictionary官方字段对照表_20261224.csv`
 
 ## 1. 覆盖与一致性总览
@@ -13,7 +13,7 @@
 | 代码生效公式 vs 文档 | **450/571 一致**（含 8 个空公式列）；其余 **121** 列均来自显式 `COLUMN_FORMULA_OVERRIDES`，无未登记差异 |
 | Override 构成 | 纯 `+1e-12→+1` **115** 列；其余 **6** 列见第 2 节 |
 | 列来源构成 | 键/原始 OHLCV 8 列；基础因子 223 列；公式扩展列 340 列 |
-| 公式扩展列校验 | 完全匹配（exact=1.0 且 nan_mismatch=0） **325** 列；剩余差异 **15** 列（均为 exact<1.0，其中 close5e3<0.99 为 2 列）；nan_mismatch>0 为 **0** 列 |
+| 公式扩展列校验 | **339/340** 列所有可比行误差 < 1e-5，**340/340** 列所有可比行误差 < 0.005，空值错位 0 处 |
 
 ## 2. Override 中非纯 `+1e-12→+1` 的 6 列
 
@@ -28,25 +28,18 @@
 
 > 纯 `+1e-12→+1` 的 115 列名单：`JQ110_ARBR`、`JQ110_ROC_120`、`JQ110_VROC_06`、`VOLUME11`、`VOLUME13`、`VOLUME14`、`VOLUME15`、`VOLUME16`、`VOLUME17`、`VOLUME18`、`VOLUME19`、`VOLUME20`、`VOLUME21`、`VOLUME22`、`VOLUME23`、`VOLUME24`、`VOLUME25`、`VOLUME27`、`VOLUME29`、`VOLUME30`、`VOLUME31`、`VOLUME33`、`VOLUME35`、`VOLUME38`、`VOLUME4`、`VOLUME40`、`VOLUME42`、`VOLUME48`、`VOLUME50`、`VOLUME52`、`VOLUME54`、`VOLUME56`、`VOLUME58`、`VOLUME7`、`VOLUME8`、`VOLUME9`、`a158_VMA10`、`a158_VMA60`、`a158_VSTD30`、`a158_VSTD60`、`a158_WVMA20`、`a158_WVMA30`、`f13_0121`、`f13_0233`、`f13_0291`、`f13_0310`、`f13_0317`、`f13_0350`、`f13_0394`、`f13_0439`、`f13_0502`、`f13_0539`、`f13_0550`、`f13_0667`、`f13_0669`、`f13_0670`、`f13_0698`、`f13_1202`、`f13_1245`、`feat_abnr_ab`、`feat_aevl_ae`、`feat_aevl_vl`、`feat_afrg_rg`、`feat_alev_al`、`feat_amt_attn_diff`、`feat_anar_disp`、`feat_arow_bw`、`feat_asrf_01`、`feat_attn_abn_ret_ma21`、`feat_auto_ap`、`feat_cmic_cl`、`feat_d1_dazzling_vol_rank`、`feat_d2_dazzling_vol_std21`、`feat_day_rt_ai`、`feat_dfm_nl_score`、`feat_diff_beta3`、`feat_dpls_dp`、`feat_dspo_sr`、`feat_dstd_amt_ma21`、`feat_eifa_01`、`feat_emmt_em`、`feat_erupt_int_ma21`、`feat_esg_ddrec`、`feat_gbsk_sk`、`feat_hgat_tech`、`feat_hivol_ret_std21`、`feat_ieph_ie`、`feat_jason_o`、`feat_jason_o_ma21`、`feat_lg_mix`、`feat_loser_pretom`、`feat_med_mean_skew_ma21`、`feat_mesf_sf`、`feat_mom_nonpretom`、`feat_nhtm_nh`、`feat_noise_skew`、`feat_noise_skew_ma21`、`feat_patv_mean`、`feat_patv_mean_ma21`、`feat_pidx_pi`、`feat_pkir_pk`、`feat_prefer_sigma`、`feat_qtcn_tcn`、`feat_qtfm_at`、`feat_ratf_rf`、`feat_rvsb_rv`、`feat_sm_s20_share`、`feat_stmm_st`、`feat_trend_share_ma21`、`feat_twcr_cr`、`feat_va_mmd`、`feat_vol_bin_ent_proxy`、`feat_vol_inflect`、`feat_vol_valley_ma21`、`feat_yunyue_cai_ma21`
 
-## 3. 剩余 exact<1.0 的 15 列
+## 3. 20261218 最后 4 列的复核结果
 
-| 列名 | 校验状态 | 分类/中文名 | 官方文档公式 | 生效公式 | Override类型 | exact | close5e3 | maxdiff | nan_mismatch |
-|---|---|---|---|---|---|---:|---:|---:|---:|
-| `feat_wq_a045` | 非完全匹配(close5e3<0.99) | 日频量价-相关性-wq_a045 | `-1.0 * R(MEAN(REF(c, 5), 20)) * CORR(c, v, 2) * R(CORR(SUM(c, 5), SUM(c, 20), 2))` | `-1.0 * R(MEAN(REF(c, 5), 20)) * CORR(c, v, 2) * R(CORR(SUM(c, 5), SUM(c, 20), 2))` | 无 | 0.0481 | 0.445 | 0.4286242723464966 | 0 |
-| `feat_vol_ac1_b3` | 非完全匹配(close5e3<0.99) | 日频量价-相关性-vol_ac1_b3 | `R(CORR(SIGN(DELTA(v, 1)), REF(SIGN(DELTA(v, 1)), 1), 60))` | `R(CORR(SIGN(DELTA(v, 1)), REF(SIGN(DELTA(v, 1)), 1), 60))` | 无 | 0.0685 | 0.832 | 0.02249908447265625 | 0 |
-| `f13_0221` | 非完全匹配(exact<1.0) | 均线条件收益 | `SUM(IF(c > MEAN(c, 20), ret, 0), 60)` | `SUM(IF(c > MEAN(c, 20), ret, 0), 60)` | 无 | 0.9956 | 0.9967 | 0.07739938795566559 | 0 |
-| `feat_chip_prt` | 非完全匹配(exact<1.0) | 获利盘比例 | `SUM(IF(c > MEAN(c, 60), v, 0), 60) / (SUM(v, 60) + 1e-12)` | `SUM(IF(c > MEAN(c, 60), v, 0), 60) / (SUM(v, 60) + 1e-12)` | 无 | 0.9994 | 0.9994 | 0.020869269967079163 | 0 |
-| `feat_wq_a015` | 非完全匹配(exact<1.0) | 日频量价-相关性-wq_a015 | `-1.0 * SUM(R(CORR(R(h), R(v), 3)), 3)` | `-1.0 * SUM(R(CORR(R(h), R(v), 3)), 3)` | 无 | 0.9693 | 0.9998 | 0.006270110607147217 | 0 |
-| `feat_sfag_sf` | 非完全匹配(exact<1.0) | 其他-相关性-sfag_sf | `Z(-1 * CORR(ret, log_vol, 10))` | `Z(-1 * CORR(ret, log_vol, 10))` | 无 | 0.0 | 1.0 | 0.00021839141845703125 | 0 |
-| `feat_snr_l3` | 非完全匹配(exact<1.0) | 其他-相关性-snr_l3 | `Z(CORR(c, log_vol, 60))` | `Z(CORR(c, log_vol, 60))` | 无 | 0.0 | 1.0 | 0.00020694732666015625 | 0 |
-| `feat_yyc_step_ma21` | 非完全匹配(exact<1.0) | 日频量价-相关性-yyc_step_ma21 | `MEAN(Z(CORR(ret, log_vol, 20)), 21)` | `MEAN(Z(CORR(ret, log_vol, 20)), 21)` | 无 | 0.0 | 1.0 | 0.0006763935089111328 | 0 |
-| `feat_vol_ridge_cnt` | 非完全匹配(exact<1.0) | 日频量价-均值-vol_ridge_cnt | `R(SUM(IF(AND(v / (MEAN(v, 20) + 1e-12) > 1, REF(v, 1) / (MEAN(v, 20) + 1e-12) > 1), 1, 0), 20))` | `R(SUM(IF(AND(v / (MEAN(v, 20) + 1e-12) > 1, REF(v, 1) / (MEAN(v, 20) + 1e-12) > 1), 1, 0), 20))` | 无 | 0.0263 | 1.0 | 0.0003015249967575073 | 0 |
-| `Alpha191_179` | 非完全匹配(exact<1.0) | Alpha191_179 | `R(CORR(vwap, v, 4)) * R(CORR(R(l), R(MEAN(v, 50)), 12))` | `R(CORR(vwap, v, 4)) * R(CORR(R(l), R(MEAN(v, 50)), 12))` | 无 | 0.1149 | 1.0 | 0.0005019605159759521 | 0 |
-| `feat_nac_diff_ma21` | 非完全匹配(exact<1.0) | 日频量价-相关性-nac_diff_ma21 | `MEAN(Z(CORR(ret, REF(ret, 1), 20) - CORR(v, REF(v, 1), 20)), 21)` | `MEAN(Z(CORR(ret, REF(ret, 1), 20) - CORR(v, REF(v, 1), 20)), 21)` | 无 | 0.287 | 1.0 | 6.115436553955078e-05 | 0 |
-| `feat_wq_a029` | 非完全匹配(exact<1.0) | 日频量价-时序排名-wq_a029 | `MIN(R(R(SCALE(LOG(SUM(R(R(-R(DELTA(c, 5)))), 2))))), 5) + TSRANK(REF((-ret), 6), 5)` | `MIN(R(R(SCALE(LOG(SUM(R(R(-R(DELTA(c, 5)))), 2))))), 5) + TSRANK(REF((-ret), 6), 5)` | 无 | 0.958 | 1.0 | 0.0008959174156188965 | 0 |
-| `Alpha191_074` | 非完全匹配(exact<1.0) | Alpha191_74 | `R(CORR(SUM(l * 0.35 + vwap * 0.65, 20), MEAN(v, 40), 7)) + R(CORR(R(vwap), R(v), 6))` | `R(CORR(SUM(l * 0.35 + vwap * 0.65, 20), MEAN(v, 40), 7)) + R(CORR(R(vwap), R(v), 6))` | 无 | 0.9962 | 1.0 | 0.00017940998077392578 | 0 |
-| `Alpha191_036` | 非完全匹配(exact<1.0) | Alpha191_36 | `R(SUM(CORR(R(v), R(vwap), 6), 2))` | `R(SUM(CORR(R(v), R(vwap), 6), 2))` | 无 | 0.9969 | 1.0 | 0.0001793503761291504 | 0 |
-| `feat_vol_valley_ma21` | 非完全匹配(exact<1.0) | 日频量价-时序排名-vol_valley_ma21 | `MEAN(0.25 * (CORR(A / (MEAN(A, 20) + 1e-12), v / (MEAN(v, 20) + 1e-12), 20) + TSRANK(STD(ret, 20), 250) + MEAN(IF(STD(ret, 20) > MEAN(STD(ret, 20), 60), ret, 0), 20) + (h - l) / (MEAN(A, 20) / (MEAN(v, 20) + 1e-12) + 1e-12)), 21)` | `MEAN(0.25 * (CORR(A / (MEAN(A, 20) + 1), v / (MEAN(v, 20) + 1), 20) + TSRANK(STD(ret, 20), 250) + MEAN(IF(STD(ret, 20) > MEAN(STD(ret, 20), 60), ret, 0), 20) + (h - l) / (MEAN(A, 20) / (MEAN(v, 20) + 1) + 1)), 21)` | smoothing_1e-12_to_1 | 0.9998 | 1.0 | 2.3812055587768555e-05 | 0 |
+5,218 个标的中，230 个基础列（含日期）与官方逐值一致。340 个公式列共 1,771,898 对有效值，其中 24 对的绝对误差达到 1e-5，均在 `feat_wq_a015`。表中使用落盘后的 float32 值。
+
+| 列名 | 可比行 | 误差 ≥ 1e-5 的行数 | exact | 最大绝对误差 |
+|---|---:|---:|---:|---:|
+| `feat_wq_a045` | 5216 | 0 | 1.0 | 0 |
+| `feat_wq_a015` | 5218 | 24 | 0.9954 | 0.003403842 |
+| `feat_wq_a029` | 5217 | 0 | 1.0 | 0 |
+| `Alpha191_179` | 5215 | 0 | 1.0 | 0 |
+
+有 19 行的三日窗口中最高价排名不变，另 5 行的相关系数与邻值相差不到 1.62×10⁻¹¹，最终各差一位。逐日排名和相关系数保存在本地 `temp/fd33_a015_residuals.csv`。历史股票池的适用范围见[校准交接](factor_dictionary校准交接_20261224.md)。
 
 ## 4. 结论
 
@@ -55,4 +48,4 @@
 - 本轮修复 `AR`/`BR`/`BOLL_DN` 的滚动最小样本数：由满窗 `n` 改为官方通用半窗 `floor(n/2)+1`，`JQ110_AR/ARBR/BR/boll_down` 共 4 列由 `nan_mismatch=1` 变为 `exact=1.0 / close5e3=1.0 / maxdiff=0 / nan_mismatch=0`（四日均一致），且 `TDXGS_AR_26/BR_26` 无回归。
 - 本轮继续修复 `CCI`：去掉算子内部人为添加的 `+1e-12`（官方公式为 `(TYP-MA)/(0.015*AVEDEV)`，无 epsilon），`JQ110_CCI_010` 由 exact 0.9990 / maxdiff 1.53e-5 变为 **exact=1.0 / close=1.0 / maxdiff=0 / nan_mismatch=0**（四日均一致）。
 - 本轮继续修复 `DECAY`：权重改为未预归一化的整数 `1..w`，再除以有效权重和，`Alpha191_035` 四日 exact 0.9994/0.9996/0.9992/0.9992 → **1.0000**，maxdiff 0.000179→0，其他列无回归。
-- 剩余 exact<1.0 的 15 列均与官方公式文本无关（公式仍完全一致或仅经过上述已登记变换），已收敛到旧 f500 引擎的浮点 tie/排名、截面 universe 与均值累加顺序问题。
+- round32 将交易日缓存与自然日计算窗口分开，保留对历史起点敏感的滚动状态。成交量自相关、量峰计数、两列均线条件因子和 Alpha191_036/074 在 20261218 通过严格检查。多日结果和旧版股票池差异见 [校准交接](factor_dictionary校准交接_20261224.md)。

@@ -27,7 +27,7 @@ def _in_auction_gap(step, phase, delayed, offset_ms, gap_ms):
     return start <= tick < end or (step == 30 and start <= tick + period < end)
 
 
-def _lunch_grid(step: int, phase: int, offset_ms=None) -> np.ndarray:
+def _lunch_grid(step: int, phase: int, offset_ms=None, *, delayed=False) -> np.ndarray:
     # Estimate the number of repeated quotes from the feed clock. The end
     # of the grid also determines the interpolated mid at afternoon trades.
     # Counts are empirical (see the 20261218 replay), not exchange rules.
@@ -48,7 +48,10 @@ def _lunch_grid(step: int, phase: int, offset_ms=None) -> np.ndarray:
         elif phase == 29:
             count = 180 if clock >= 29.04 else 179
         else:
-            count = 177 + sum(clock >= x for x in (4, 8.3, 15.4))
+            # A late Shanghai trading clock can cross a lunch cutoff even
+            # though the static quotes keep their original integer seconds.
+            # 8.234 s and 8.249 s bracket the middle cutoff on two replays.
+            count = 177 + sum(clock + int(delayed) >= x for x in (4.04, 8.24, 15.4))
     return 46800 + phase - np.arange(count, 0, -1) * step
 
 
@@ -203,7 +206,7 @@ def prepare_snapshot_frame(
     morning = out.loc[out.seconds <= 41403]
     if not morning.empty and (out.seconds >= 46800).any():
         marks = (
-            _lunch_grid(step, phase, offset_ms)
+            _lunch_grid(step, phase, offset_ms, delayed=delayed)
             if clock
             else np.arange(41400 if step == 30 else 41460, 46800, step)
         )

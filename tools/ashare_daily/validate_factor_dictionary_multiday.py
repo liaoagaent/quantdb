@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Multi-date validation of factor_dictionary formula columns.
 
-Evaluates all non-base formula columns on a panel cache and compares them with
+Evaluates all non-base formula columns on independent as-of panels and compares them with
 official ``factor_dictionary`` snapshots for multiple dates (default
 20261215..20261218).  Useful for calibrating formula overrides without
 overfitting a single day.
@@ -13,7 +13,6 @@ import argparse
 import json
 import logging
 import sys
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -24,52 +23,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(REPO_ROOT))
 
 from ashare_daily.factor_dictionary import (  # noqa: E402
-    COLUMN_FORMULA_OVERRIDES,
+    HISTORY_DAYS,
+    evaluate_extra_columns,
     extra_formula_columns,
-    load_base_variables,
+    load_panel,
 )
-from ashare_daily.factor_expr_np import FactorEvaluatorNP  # noqa: E402
-
-log = logging.getLogger("validate_fd_multiday")
-
-_G_EVAL = None
-_G_SYMBOLS: list[str] = []
-_G_ROWS: list[int] = []
-
-
-def _init(panel: str, rows: list[int], cache_size: int) -> None:
-    global _G_EVAL, _G_SYMBOLS, _G_ROWS
-    variables, _dates, symbols = load_base_variables(panel)
-    _G_EVAL = FactorEvaluatorNP(variables, cache_size=cache_size)
-    _G_SYMBOLS = [str(s) for s in symbols]
-    _G_ROWS = rows
-
-
-def _eval_one(name: str) -> tuple[str, np.ndarray | None, str | None]:
-    from backend.services.engine.data_platform.quantdb_factor_v5 import V5_FIELDS
-
-    try:
-        meta = V5_FIELDS.get(name) or {}
-        formula = COLUMN_FORMULA_OVERRIDES.get(name) or str(meta.get("formula") or "")
-        if not formula.strip():
-            return name, None, "missing formula"
-        res = _G_EVAL.evaluate(formula)
-        arr = np.asarray(res, dtype=np.float64)
-        if arr.ndim == 2:
-            out = arr[_G_ROWS]
-        elif arr.ndim == 1 and len(arr) == len(_G_SYMBOLS):
-            out = np.repeat(arr[None, :], len(_G_ROWS), axis=0)
-        elif arr.ndim == 0:
-            out = np.full((len(_G_ROWS), len(_G_SYMBOLS)), float(arr), dtype=np.float64)
-        else:
-            return name, None, f"unexpected shape {arr.shape}"
-        return name, out, None
-    except Exception as exc:  # noqa: BLE001
-        return name, None, f"{type(exc).__name__}: {exc}"
 
 
 def _official(path: Path) -> pd.DataFrame:
     df = pd.read_parquet(path)
+    if df.attrs.get("source") == "self_built_ashare_daily":
+        raise ValueError(f"self-built reference: {path}")
     df["symbol"] = df["symbol"].astype(str)
     return df.set_index("symbol")
 
@@ -77,57 +41,66 @@ def _official(path: Path) -> pd.DataFrame:
 def run(
     *,
     dates: list[str],
-    panel: Path,
+    panel: Path | None = None,
+    universe_days: int = HISTORY_DAYS,
     data_root: Path,
     workers: int = 8,
     cache_size: int = 16,
 ) -> dict:
-    variables, panel_dates, symbols = load_base_variables(panel)
-    panel_dates = [str(d) for d in panel_dates]
-    symbols = [str(s) for s in symbols]
-    missing = [d for d in dates if d not in panel_dates]
-    if missing:
-        raise ValueError(f"dates not in panel: {missing}")
-    rows = [panel_dates.index(d) for d in dates]
+    if not dates or len(set(dates)) != len(dates):
+        raise ValueError("expected distinct trading dates")
     cols = extra_formula_columns()
-    results: dict[str, np.ndarray] = {}
-    errors: dict[str, str] = {}
-    with ProcessPoolExecutor(
-        max_workers=workers,
-        initializer=_init,
-        initargs=(str(panel), rows, cache_size),
-    ) as pool:
-        futs = {pool.submit(_eval_one, c): c for c in cols}
-        for fut in as_completed(futs):
-            name, arr, err = fut.result()
-            if err or arr is None:
-                errors[name] = err or "empty"
-            else:
-                results[name] = arr
-
-    sym_index = {s: i for i, s in enumerate(symbols)}
     metrics: dict[str, dict] = {}
-    for di, date in enumerate(dates):
+    panels = {}
+    supplied_date = None
+    if panel:
+        with np.load(panel) as d:
+            supplied_date = str(d["dates"][-1])
+        if supplied_date not in dates:
+            raise ValueError("supplied panel must end on one requested date")
+    for date in dates:
         ref_path = (
-            data_root / "6_ml_datasets" / "factor_dictionary" / f"dt={date}" / "data.parquet"
+            data_root
+            / "6_ml_datasets"
+            / "factor_dictionary"
+            / f"dt={date}"
+            / "data.parquet"
         )
         ref = _official(ref_path)
-        common = [s for s in ref.index if s in sym_index]
-        pos = [sym_index[s] for s in common]
+        if (
+            ref.empty
+            or not ref.index.is_unique
+            or not ref["date"].eq(pd.Timestamp(date)).all()
+        ):
+            raise ValueError(f"invalid official keys: {ref_path}")
+        # A subsequent session changes both the rolling start and panel repairs.
+        path = (
+            panel
+            if panel and date == supplied_date
+            else load_panel(date, data_root=data_root)
+        )
+        panels[date] = str(path)
+        results, errors, symbols = evaluate_extra_columns(
+            path, workers=workers, cache_size=cache_size, universe_days=universe_days
+        )
+        if errors:
+            raise RuntimeError(f"{date} formula errors: {errors}")
+        pos = pd.Index(symbols).get_indexer(ref.index)
+        if (pos < 0).any():
+            raise ValueError(f"{date} reference symbols missing in panel")
         for col in cols:
-            if col not in results:
-                continue
-            x = results[col][di][pos]
-            y = pd.to_numeric(ref.loc[common, col], errors="coerce").to_numpy(float)
+            x = results[col][pos].astype(np.float32).astype(float)
+            y = ref[col].to_numpy(float)
             both = np.isfinite(x) & np.isfinite(y)
             if not both.any():
-                continue
+                raise ValueError(f"{date} {col} has no comparable values")
             diff = np.abs(x[both] - y[both])
             metrics.setdefault(col, {})[date] = {
                 "n": int(both.sum()),
                 "exact": round(float((diff < 1e-5).mean()), 4),
                 "close5e3": round(float((diff < 5e-3).mean()), 4),
                 "meddiff": float(np.median(diff)),
+                "maxdiff": float(diff.max()),
                 "corr": round(
                     float(np.corrcoef(x[both], y[both])[0, 1])
                     if x[both].std() > 0 and y[both].std() > 0
@@ -153,7 +126,11 @@ def run(
     summary_rows.sort(key=lambda r: (r["mean_close5e3"], r["mean_exact"]))
     return {
         "dates": dates,
-        "panel": str(panel),
+        "panels": panels,
+        "nan_mismatch": {
+            day: sum(m[day]["nan_mismatch"] for m in metrics.values()) for day in dates
+        },
+        "universe_days": universe_days,
         "columns": len(cols),
         "evaluated": len(results),
         "errors": errors,
@@ -176,16 +153,9 @@ def main() -> int:
     )
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dates", default="20261215,20261216,20261217,20261218")
-    ap.add_argument(
-        "--panel",
-        default=str(
-            REPO_ROOT
-            / "data/ashare_fin_cache/factor_panel/panel_20261218_900.npz"
-        ),
-    )
-    ap.add_argument(
-        "--data-root", default=str(REPO_ROOT / "data" / "quantdb")
-    )
+    ap.add_argument("--panel", type=Path, help="optional cache for its end date only")
+    ap.add_argument("--universe-days", type=int, default=HISTORY_DAYS)
+    ap.add_argument("--data-root", default=str(REPO_ROOT / "data" / "quantdb"))
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--cache-size", type=int, default=16)
     ap.add_argument(
@@ -196,7 +166,8 @@ def main() -> int:
     dates = [d.strip() for d in args.dates.split(",") if d.strip()]
     res = run(
         dates=dates,
-        panel=Path(args.panel),
+        panel=args.panel,
+        universe_days=args.universe_days,
         data_root=Path(args.data_root),
         workers=args.workers,
         cache_size=args.cache_size,
@@ -209,7 +180,8 @@ def main() -> int:
             "# factor_dictionary 多日核对报告",
             "",
             f"- 日期：{', '.join(dates)}",
-            f"- Panel：`{args.panel}`",
+            f"- 逐日独立面板，历史回溯 {HISTORY_DAYS} 自然日，股票池回溯 {args.universe_days} 自然日。",
+            f"- 各日空值错位数：{res['nan_mismatch']}",
             f"- 列数：{res['columns']}，已计算：{res['evaluated']}，报错：{len(res['errors'])}",
             f"- 扩展列多日均值：exact={res['mean_exact']}，abs<0.005={res['mean_close5e3']}",
             f"- exact>=0.99 列：{res['columns_exact_99']}，abs<0.005>=0.99 列：{res['columns_close_99']}",

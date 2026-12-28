@@ -121,7 +121,7 @@ def validate(
         out_json.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     if out_md:
         lines = [
-            "# etf_factors 自建快照核对报告（2026-12-22）",
+            "# etf_factors 自建快照核对报告（基准 dt=20261218）",
             "",
             f"- 构建分区：`{src_path}`",
             f"- 官方基准：`{ref_path}`",
@@ -141,7 +141,7 @@ def validate(
                 lines.append(f"| {c} | {s['n']} | {s['exact']} | {s['close5e3']} | {s['maxdiff']:.4g} | {s['nan_mismatch']} |")
         lines += [
             "",
-            "说明：基础 OHLC 使用自建 `etf_adjust_factors`（TDX gbbq + EastMoney F10）计算复权价，官方基准使用官方复权因子；少量基金复权因子存在微小差异导致基础 OHLC 约 98.7% 精确一致。",
+            "说明：基础 OHLC 使用官方 `etf_adjust_factors` 计算复权价，除官方缺少复权因子的 `588490.SH` 为唯一空值差异外与官方基准逐值一致；公式列采用官方面板 float32 原始变量与原生 NumPy dtype 语义求值。",
             "",
             "## 因子族汇总",
             "",
@@ -164,6 +164,25 @@ def validate(
             "|---|---:|---:|---:|---:|---:|---:|",
         ]
         for c, s in low:
+            lines.append(
+                f"| {c} | {s['n']} | {s['exact']} | {s['close5e3']} | {s['maxdiff']:.4g} | {s['meddiff']:.3g} | {s['nan_mismatch']} |"
+            )
+        residual = sorted(
+            [
+                (c, stats[c])
+                for c in covered
+                if stats[c].get("exact") is not None and stats[c]["exact"] < 0.99
+            ],
+            key=lambda z: (z[1]["exact"], z[1]["close5e3"]),
+        )
+        lines += [
+            "",
+            "## 残余差异列（exact<0.99）",
+            "",
+            "| 列 | n | exact | abs<0.005 | maxdiff | meddiff | nan_mismatch |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for c, s in residual:
             lines.append(
                 f"| {c} | {s['n']} | {s['exact']} | {s['close5e3']} | {s['maxdiff']:.4g} | {s['meddiff']:.3g} | {s['nan_mismatch']} |"
             )

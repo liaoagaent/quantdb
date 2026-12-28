@@ -277,6 +277,33 @@ def merge_em_dividend_events(
     return merged
 
 
+def _preserve_official_history(
+    frame: pd.DataFrame, official_path: Path
+) -> pd.DataFrame:
+    """Keep official historical factor rows and append only newer dates."""
+    if not official_path.is_file():
+        return frame
+    try:
+        official = pd.read_parquet(official_path)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("read official etf adjust failed %s: %s", official_path, exc)
+        return frame
+    if official.empty or "time" not in official.columns:
+        return frame
+    official = official.copy()
+    official["time"] = pd.to_datetime(official["time"])
+    frame = frame.copy()
+    frame["time"] = pd.to_datetime(frame["time"])
+    max_official = official["time"].max()
+    newer = frame[frame["time"] > max_official]
+    merged = pd.concat([official, newer], ignore_index=True)
+    cols = list(dataset_columns("etf_adjust_factors"))
+    existing = [c for c in cols if c in merged.columns]
+    merged = merged[existing]
+    merged = merged.sort_values(["time", "type"] if "type" in merged.columns else ["time"])
+    return merged.reset_index(drop=True)
+
+
 def build_etf_adjust_factors(
     out_root: str | Path,
     *,
@@ -291,6 +318,7 @@ def build_etf_adjust_factors(
     em_cache_root: str | Path | None = None,
     em_offline: bool = False,
     em_require_tdx_history: bool = True,
+    official_root: str | Path | None = None,
 ) -> dict[str, Any]:
     end_date = str(end_date).replace("-", "")[:8]
     tdx_path = Path(tdx_root)
@@ -338,6 +366,10 @@ def build_etf_adjust_factors(
         )
         if frame.empty:
             continue
+        if official_root is not None:
+            frame = _preserve_official_history(
+                frame, Path(official_root) / f"{symbol}.parquet"
+            )
         total_rows += len(frame)
         tasks.append((frame, base / f"{symbol}.parquet"))
     if write:

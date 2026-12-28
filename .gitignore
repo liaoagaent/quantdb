@@ -98,6 +98,7 @@ db.tar.gz
 *.csv
 !backend/tests/**/*.csv
 !data/examples/**/*.csv
+!docs/factor_dictionary全列复核_20261207_20261218.csv
 data/backtest_results/
 data/alpha_agent_logs/
 userdata/
