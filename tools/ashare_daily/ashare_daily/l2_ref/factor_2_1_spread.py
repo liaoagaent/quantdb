@@ -12,7 +12,7 @@ def compute(stock_dir):
     o = {'wind_code': str(stock_dir).split('/')[-1]}
 
     # --- 前置: 合并deal到最近snapshot ---
-    df = snap[snap['ask_price1']>0].copy()
+    df = snap[(snap['ask_price1']>0)&(snap['bid_price1']>0)].copy()
     df['mid'] = (df['ask_price1'] + df['bid_price1'])/2.0
     df = df[df['mid']>0].copy()
     if df.empty: return None

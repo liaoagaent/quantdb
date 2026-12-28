@@ -4,19 +4,39 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
+from .moments import correlation
+
+
+def _roll_spread(deal):
+    if len(deal) < 10:
+        return np.nan
+    d = deal[deal["price"] > 0].sort_values("seconds", kind="mergesort")
+    changes = d["price"].diff().dropna().to_numpy(dtype=float)
+    if len(changes) <= 2:
+        return np.nan
+    # Series.autocorr(1) normalizes the current series before its lag.
+    cov = -correlation(changes[1:], changes[:-1])
+    return float(2 * np.sqrt(cov)) if cov > 0 and np.isfinite(cov) else np.nan
+
 
 def _vwap_bars(d):
-    tmp = pd.DataFrame({
-        'bucket': d['bucket'].to_numpy(),
-        'pv': d['price'].to_numpy(dtype=float) * d['volume'].to_numpy(dtype=float),
-        'volume': d['volume'].to_numpy(dtype=float),
-        'amount': d['amount'].to_numpy(dtype=float),
-    })
-    g = tmp.groupby('bucket')
-    agg = g.agg(pv=('pv', 'sum'), volume=('volume', 'sum'), amount=('amount', 'sum'))
-    vwap = agg['pv'] / agg['volume'].replace(0, np.nan)
-    out = pd.DataFrame({'vwap': vwap, 'amount': agg['amount']})
-    return out.dropna()
+    # Both callers supply sorted trades. Match the original per-bucket
+    # Series.sum reduction. GroupBy.sum uses different accumulation and can
+    # flip the zero-return test even when every trade has the same price.
+    if d.empty:
+        return pd.DataFrame(columns=["vwap", "amount"])
+    bucket = d["bucket"].to_numpy()
+    volume = d["volume"].to_numpy(dtype=float)
+    amount = d["amount"].to_numpy(dtype=float)
+    pv = d["price"].to_numpy(dtype=float) * volume
+    starts = np.flatnonzero(np.r_[True, bucket[1:] != bucket[:-1]])
+    stops = np.r_[starts[1:], len(bucket)]
+    records = []
+    for i, j in zip(starts, stops):
+        size = volume[i:j].sum()
+        if size > 0:
+            records.append((pv[i:j].sum() / size, amount[i:j].sum()))
+    return pd.DataFrame(records, columns=["vwap", "amount"]).dropna()
 
 
 def compute(stock_dir):
@@ -126,16 +146,7 @@ def compute(stock_dir):
         o['micro_liquidity_close'] = np.nan
 
     # micro_liquidity_roll [1维]
-    if not deal.empty and len(deal) >= 10:
-        d = deal[deal['price']>0].sort_values('seconds', kind='mergesort')
-        dprice = d['price'].diff().dropna().to_numpy(dtype=float)
-        if len(dprice) > 2 and np.std(dprice[:-1]) > 0 and np.std(dprice[1:]) > 0:
-            cov = -float(np.corrcoef(dprice[:-1], dprice[1:])[0, 1])
-        else:
-            cov = np.nan
-        o['micro_liquidity_roll'] = float(2*np.sqrt(max(0, cov))) if cov and cov > 0 and np.isfinite(cov) else np.nan
-    else:
-        o['micro_liquidity_roll'] = np.nan
+    o['micro_liquidity_roll'] = _roll_spread(deal)
 
     # micro_liquidity_cost [1维]
     if not snap.empty:

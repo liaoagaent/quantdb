@@ -4,6 +4,7 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
+from .moments import depth_slope
 
 def compute(stock_dir):
     snap = load_snapshot(stock_dir)
@@ -48,29 +49,9 @@ def compute(stock_dir):
 
     # micro_depth_slope [1维] (向量化)
     # bid价格随档位递减, 斜率为负是正常的, 但需winsorize极端值
-    depths = np.arange(1, 11, dtype=float)
-    bp_all = df[bid_prices].values.astype(float)
-    bv_all = df[bid_vols].values.astype(float)
-    mask = (bv_all > 0) & (bp_all > 0)
-    n_valid = mask.sum(axis=1)
-    w_sum = (bv_all * mask).sum(axis=1)
-    x = np.broadcast_to(depths, bp_all.shape)
-    xbar_w = (bv_all * mask * x).sum(axis=1) / np.where(w_sum > 0, w_sum, 1.0)
-    ybar_w = (bv_all * mask * bp_all).sum(axis=1) / np.where(w_sum > 0, w_sum, 1.0)
-    w2_sum = ((bv_all * mask) ** 2).sum(axis=1)
-    fact = w_sum - w2_sum / np.where(w_sum > 0, w_sum, 1.0)
-    cov_xy = (bv_all * mask * (x - xbar_w[:, None]) * (bp_all - ybar_w[:, None])).sum(axis=1) / np.where(np.abs(fact) > 1e-15, fact, 1.0)
-    n_safe = np.where(n_valid > 0, n_valid, 1)
-    xbar_u = (x * mask).sum(axis=1) / n_safe
-    var_x = (((x - xbar_u[:, None]) * mask) ** 2).sum(axis=1) / n_safe
-    valid = (n_valid >= 2) & (var_x > 0)
-    slopes = np.where(valid, cov_xy / np.where(var_x > 0, var_x, 1.0), np.nan)
-    s_arr = slopes[np.isfinite(slopes)]
-    if len(s_arr):
-        s_arr = np.clip(s_arr, np.nanpercentile(s_arr, 1), np.nanpercentile(s_arr, 99))
-        o['micro_depth_slope'] = float(np.mean(s_arr))
-    else:
-        o['micro_depth_slope'] = np.nan
+    o['micro_depth_slope'] = depth_slope(
+        df[bid_prices].to_numpy(dtype=float), df[bid_vols].to_numpy(dtype=float)
+    )
 
     # micro_depth_effective [1维]
     o['micro_depth_effective'] = float(np.minimum(df['bid_vol1'], df['ask_vol1']).mean())
@@ -86,7 +67,8 @@ def compute(stock_dir):
             pos = np.searchsorted(rec_idx, below, side='right')
             ok = pos < len(rec_idx)
             if ok.any():
-                recoveries = rec_idx[pos[ok]] - below[ok]
+                # Legacy recovery scans depth_arr[i+1:] with a zero-based index.
+                recoveries = rec_idx[pos[ok]] - below[ok] - 1
                 o['micro_depth_recovery'] = float(np.mean(recoveries))
             else:
                 o['micro_depth_recovery'] = np.nan

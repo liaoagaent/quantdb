@@ -74,7 +74,7 @@ def compute(stock_dir):
 
     # micro_zone_spread_ratio_open/mid/close [3维]
     if not snap.empty:
-        df = snap[snap['ask_price1']>0].copy()
+        df = snap[(snap['ask_price1']>0)&(snap['bid_price1']>0)].copy()
         df['mid'] = (df['ask_price1']+df['bid_price1'])/2
         df['qsp'] = (df['ask_price1']-df['bid_price1'])/df['mid']
         all_qsp = float(df['qsp'].mean())

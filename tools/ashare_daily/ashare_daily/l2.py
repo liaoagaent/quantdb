@@ -18,7 +18,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .book_replay import recover_shares
+from .snapshot_clock import prepare_snapshot_frame
 from .l2_ref import hf_common as _hf
+from backend.shared.stock_utils import StockCodeUtil
 
 SPEC_PATH = Path(__file__).resolve().parents[3] / "config" / "features" / "ashare_l1_l2_factor_spec_v1.json"
 try:
@@ -63,46 +66,10 @@ def _safe_float(v) -> float:
     return x if math.isfinite(x) else np.nan
 
 
-def prepare_snapshot_frame(snap: pd.DataFrame, symbol: str | None = None) -> pd.DataFrame:
-    """Reconstruct the official midday/after-hours snapshot row set.
-
-    Works on both .img and elths snapshot frames: truncate at 15:01:30, replace
-    any raw lunch rows with the official carry-forward grid (SH 30s x180 from
-    11:30:00..12:59:30, SZ 60s x89 from 11:31:00..12:59:00).  The final
-    bid_price1>0 filter is applied by the caller after this step.
-    """
-    if snap.empty:
-        return snap
-    out = snap[snap["seconds"] <= 54090.0].copy()
-    out = out.sort_values("seconds", kind="mergesort").reset_index(drop=True)
-    secs = out["seconds"].astype(float)
-    am = out[secs < 43200.0]
-    if am.empty:
-        return out
-    last = am.iloc[-1]
-    last_sec = float(last["seconds"])
-    pm = out[secs > 43200.0]
-    if not pm.empty:
-        first_pm = float(pm["seconds"].min())
-        out = out[~((out["seconds"].astype(float) > last_sec) & (out["seconds"].astype(float) < first_pm))]
-    sym = str(symbol or "").upper()
-    if sym.endswith(".SH"):
-        marks = list(range(41400, 46771, 30))
-    elif sym.endswith(".SZ"):
-        marks = list(range(41460, 46741, 60))
-    else:
-        marks = []
-    if marks:
-        add = pd.DataFrame([last.to_dict()] * len(marks))
-        add["seconds"] = [float(m) for m in marks]
-        add["volume"] = 0.0
-        if "amount" in out.columns:
-            add["amount"] = 0.0
-        out = pd.concat([out, add], ignore_index=True)
-    return out.sort_values("seconds", kind="mergesort").reset_index(drop=True)
-
-
-def _build_frames(tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = None):
+def _build_frames(
+    tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = None, *,
+    overlay=None, auction_gap_ms: tuple[int, int] | None = None,
+):
     rec = tck["rec_type"].to_numpy()
     ex = tck["exec_type_or_side"].to_numpy()
     ot = tck["order_type_or_side"].to_numpy()
@@ -128,9 +95,13 @@ def _build_frames(tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = Non
         # our .img order-book volumes are in lots; Wind-compatible units are shares
         snap[f"ask_vol{i}"] = img[f"ask_vol_{i}"].to_numpy(dtype=float) * 100.0
         snap[f"bid_vol{i}"] = img[f"bid_vol_{i}"].to_numpy(dtype=float) * 100.0
+    offset = recover_shares(snap, tck, img, ts)
     snap = snap.drop_duplicates("seconds", keep="last")
-    snap = prepare_snapshot_frame(snap, symbol)
-    snap = snap[snap["bid_price1"] > 0].copy()
+    if overlay is not None:
+        snap = overlay(snap.copy())
+    snap = prepare_snapshot_frame(
+        snap, symbol, offset_ms=offset, auction_gap_ms=auction_gap_ms
+    )
     if len(snap):
         cum = snap["cum_volume"].to_numpy(dtype=float)
         inc = np.diff(cum, prepend=0.0)
@@ -153,7 +124,7 @@ def _build_frames(tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = Non
     # SH: new orders rec=0 ex=B/S; cancels rec=1 ex=C(67), side in order_type_or_side
     # SZ: new orders rec=0 ot != 49; cancels rec=0 ot == 49 (side in ex B/S)
     if symbol:
-        is_sz = str(symbol).upper().endswith(".SZ")
+        is_sz = StockCodeUtil.exchange(symbol) == "SZ"
     else:
         is_sz = bool(np.any((rec == 0) & (ot != 48)))
     if is_sz:
@@ -179,32 +150,57 @@ def _build_frames(tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = Non
     return snap, deal, order
 
 
-def compute_l2_factors(tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = None) -> dict[str, float]:
+def compute_l2_factors(
+    tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = None, *,
+    auction_gap_ms: tuple[int, int] | None = None,
+) -> dict[str, float]:
     """Compute all 211 L2 factor values for one symbol/date."""
-    f: dict[str, float] = {}
     if tck is None or img is None or len(tck) == 0 or len(img) == 0:
-        return {c: np.nan for c in L2_COLUMNS}
-    snap, deal, order = _build_frames(tck, img, symbol)
+        return dict.fromkeys(L2_COLUMNS, np.nan)
+    snap, deal, order = _build_frames(tck, img, symbol, auction_gap_ms=auction_gap_ms)
+    return compute_frames(snap, deal, order, symbol)
+
+
+def compute_frames(snap, deal, order, symbol: str | None = None) -> dict[str, float]:
+    """Evaluate one symbol. A module failure must be visible to the worker."""
+    f = {}
     _hf.set_context(snap=snap, deal=deal, order=order)
-    for mod in _modules():
-        try:
-            r = mod.compute(symbol or "UNKNOWN")
-            if r:
-                f.update(r)
-        except Exception:  # noqa: BLE001
-            continue
+    # Avoid the default 8192-element reduction boundary on long trade arrays.
+    # Keep this setting local to the L2 evaluation, even on module failures.
+    previous_buffer = np.getbufsize()
+    try:
+        np.setbufsize(1 << 20)
+        for mod in _modules():
+            try:
+                result = mod.compute(symbol or "UNKNOWN")
+            except Exception as exc:
+                raise RuntimeError(f"{symbol} {mod.__name__}: {exc}") from exc
+            if result:
+                f.update(result)
+    finally:
+        np.setbufsize(previous_buffer)
+        _hf.set_context()
     # Official QuantDB stores flow amount columns in 万元 (scripts compute in 元)
-    for col in ("flow_net_amount", "flow_buy_amount", "flow_sell_amount",
-                "flow_super_net", "flow_large_net", "flow_medium_net", "flow_small_net"):
-        v = f.get(col, np.nan)
-        try:
-            f[col] = float(v) / 1e4
-        except Exception:
-            f[col] = np.nan
-    out: dict[str, float] = {}
-    for col in L2_COLUMNS:
-        out[col] = _safe_float(f.get(col, np.nan))
-    return out
+    for col in (
+        "flow_net_amount", "flow_buy_amount", "flow_sell_amount",
+        "flow_super_net", "flow_large_net", "flow_medium_net", "flow_small_net",
+    ):
+        f[col] = _safe_float(f.get(col)) / 1e4
+    return {col: _safe_float(f.get(col)) for col in L2_COLUMNS}
+
+
+INTEGER_COLUMNS = (
+    "micro_liquidity_extreme", "micro_vpin_surge", "flow_cancel_spoof",
+    "micro_jump_count_1pct", "micro_jump_count_05pct", "micro_jump_flag",
+    "micro_trade_run_length",
+)
+
+
+def align_count_types(frame: pd.DataFrame) -> None:
+    """Keep integer columns integral without rounding or filling missing counts."""
+    for col in INTEGER_COLUMNS:
+        counts = frame[col].astype("Int64")
+        frame[col] = counts if counts.isna().any() else counts.astype("int64")
 
 
 def build_l1_l2_row(l1_row: pd.Series, tck: pd.DataFrame, img: pd.DataFrame, l1_l2_columns: list[str],

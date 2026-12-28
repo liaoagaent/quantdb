@@ -30,12 +30,12 @@ log = logging.getLogger("ashare_daily.l2_build")
 L1_L2_COLUMNS = [c for c in l1.L1_COLUMNS if c != "time"] + list(l2.L2_COLUMNS)
 
 
-def _worker(task: tuple[str, dict, str, str, list[str]]) -> tuple[str, dict | None, str | None]:
-    symbol, l1_row, raw_root_s, date_str, columns = task
+def _worker(task) -> tuple[str, dict | None, str | None]:
+    symbol, l1_row, raw_root_s, date_str, columns, gap = task
     try:
         tck, img = l2.load_raw_for_symbol(Path(raw_root_s), date_str, symbol)
         out = {c: l1_row.get(c) for c in columns if c not in l2.L2_COLUMNS}
-        out.update(l2.compute_l2_factors(tck, img, symbol=symbol))
+        out.update(l2.compute_l2_factors(tck, img, symbol=symbol, auction_gap_ms=gap))
         return symbol, out, None
     except Exception as exc:  # noqa: BLE001
         return symbol, None, f"{type(exc).__name__}: {exc}"
@@ -50,7 +50,12 @@ def build_l2_daily(
     output_dir: Path | None = None,
     workers: int = 8,
     limit: int = 0,
+    auction_gap_ms: tuple[int, int] | None = None,
 ) -> dict:
+    if auction_gap_ms is not None:
+        start, end = auction_gap_ms
+        if not 0 <= start < end <= 60000:
+            raise ValueError("Expected 0 <= START < END <= 60000 ms")
     date_str = str(date_str).replace("-", "")[:8]
     root = Path(root) if root else data_dir()
     raw_root = Path(raw_root) if raw_root else root.parent / "ashare_l2_raw"
@@ -79,7 +84,10 @@ def build_l2_daily(
     missing_raw = [s for s in requested if s not in valid_syms]
     rows: dict[str, dict] = {}
     errors: dict[str, str] = {}
-    tasks = [(s, l1_record[s], str(raw_root), date_str, L1_L2_COLUMNS) for s in valid_syms]
+    tasks = [
+        (s, l1_record[s], str(raw_root), date_str, L1_L2_COLUMNS, auction_gap_ms)
+        for s in valid_syms
+    ]
     if workers <= 1:
         for t in tasks:
             sym, row, err = _worker(t)
@@ -103,6 +111,7 @@ def build_l2_daily(
     ordered = [rows[s] for s in valid_syms if s in rows]
     df = pd.DataFrame(ordered, columns=L1_L2_COLUMNS)
     if not df.empty:
+        l2.align_count_types(df)
         df["symbol"] = df["symbol"].astype(str)
         df["date"] = pd.to_datetime(date_str)
         df = df.sort_values("symbol").reset_index(drop=True)
@@ -111,6 +120,7 @@ def build_l2_daily(
         atomic_write_parquet(df, out_path)
     report = {
         "date": date_str,
+        "auction_gap_ms": auction_gap_ms,
         "rows": len(df),
         "columns": len(df.columns),
         "requested": len(requested),
@@ -133,13 +143,15 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--output-dir", default="")
     ap.add_argument("--audit-dir", default="")
+    ap.add_argument("--auction-gap-ms", nargs=2, type=int, metavar=("START", "END"))
     args = ap.parse_args()
     root = Path(args.data_dir) if args.data_dir else None
     raw_root = Path(args.raw_root) if args.raw_root else None
     out_dir = Path(args.output_dir) if args.output_dir else None
     syms = [s.strip() for s in args.symbols.split(",") if s.strip()] if args.symbols else None
     rep = build_l2_daily(args.date, root=root, raw_root=raw_root, symbols=syms,
-                         output_dir=out_dir, workers=args.workers, limit=args.limit)
+                         output_dir=out_dir, workers=args.workers, limit=args.limit,
+                         auction_gap_ms=tuple(args.auction_gap_ms) if args.auction_gap_ms else None)
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     if args.audit_dir:
         ad = Path(args.audit_dir)

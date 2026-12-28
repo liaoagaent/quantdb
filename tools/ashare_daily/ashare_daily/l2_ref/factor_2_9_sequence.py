@@ -4,6 +4,7 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
+from .moments import correlation
 
 def compute(stock_dir):
     deal = load_deal(stock_dir)
@@ -36,7 +37,7 @@ def compute(stock_dir):
     # micro_trade_sign_autocorr [1维]
     sign = np.where(sides==0, 1, -1)
     if len(sign) > 2:
-        ac = np.corrcoef(sign[:-1], sign[1:])[0,1]
+        ac = correlation(sign[:-1], sign[1:])
         o['micro_trade_sign_autocorr'] = float(ac) if ac == ac else np.nan
     else:
         o['micro_trade_sign_autocorr'] = np.nan

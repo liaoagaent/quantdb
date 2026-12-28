@@ -5,6 +5,7 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
+from .moments import correlation
 
 def compute(stock_dir):
     deal = load_deal(stock_dir)
@@ -82,7 +83,7 @@ def compute(stock_dir):
         min_prices = np.array([prices[minute == m].mean() for m in unique_min])
         min_rets = np.diff(min_prices) / min_prices[:-1]
         if len(min_rets) > 3 and np.std(min_vols[:-1]) > 0:
-            corr = np.corrcoef(min_vols[:-1], min_rets)[0, 1]
+            corr = correlation(min_vols[:-1], min_rets)
             o['vol_price_corr'] = float(corr) if np.isfinite(corr) else np.nan
         else:
             o['vol_price_corr'] = np.nan
@@ -170,7 +171,7 @@ def compute(stock_dir):
     if len(unique_min) > 10:
         v = min_vols
         if np.std(v) > 0:
-            corr = np.corrcoef(v[:-1], v[1:])[0, 1]
+            corr = correlation(v[:-1], v[1:])
             o['vol_persistence'] = float(corr) if np.isfinite(corr) else np.nan
         else:
             o['vol_persistence'] = np.nan

@@ -11,6 +11,7 @@ tools/ashare_daily/
   build_daily.py                # P1 L1 日更流水线（index/复权/技术/情绪/估值/features/l1）
   build_l2_daily.py             # L1 + 原始 L2(.tck/.img) -> l1_l2_factors（329 列）
   build_l2_wind.py              # L1 + Wind CSV 原始 L2 -> l1_l2_factors（高精度影子/日更）
+  audit_l1_l2.py                # 内存重算并逐值核对，仅读取原始数据和对照分区
   build_l2_elths.py             # 快速增强：.img 行集 + elths 精确股数覆盖
   run_daily.py                  # 端到端日更入口（采集可选 + L1 + L2 + provenance/manifest）
   validate_daily.py             # 与官方重叠日逐列影子对比（JSON + Markdown）
@@ -87,6 +88,12 @@ python tools/ashare_daily/build_l2_wind.py --date 20261218 \
   --wind-root D:/BaiduNetdiskDownload/20261218 --workers 12 \
   --output-dir temp/shadow_wind_20261218_v5
 
+# 5c) 只读复核。检测到不一致或类型不同返回 1，--report 只写逐列统计
+python tools/ashare_daily/audit_l1_l2.py --dates 20261218 --workers 8 --report temp/img.tsv
+python tools/ashare_daily/audit_l1_l2.py --dates 20261218 --wind-root D:/BaiduNetdiskDownload/20261218 --report temp/wind.tsv
+# 缺少原始逐笔时只能核对 L1 到合并表的映射
+python tools/ashare_daily/audit_l1_l2.py --dates 20261207,20261208 --merge-only
+
 # 6) 端到端日更（官方 daily_unadjusted 到位后执行；--collect 可先采 L2）
 #    默认自动更新全部 26 个数据集：L1/L2 + 13 个低频/财务 + factor_dictionary/etf_factors
 python tools/ashare_daily/run_daily.py --date 20261222 --collect --workers 8 --collect-workers 12
@@ -137,6 +144,38 @@ python tools/ashare_daily/fetch_fin_announcements.py --provider tushare_api \
   `tools/tdx_auto_download_and_sync.py` 一致）；`index_update.py` 依赖 `eltdx` 包可用。
 - L2 凭证目录默认 `D:\l2capture`，可用 `--credentials` 或 `ELTDX_L2_CREDENTIALS` 覆盖；
 - 不需要通达信桌面客户端运行。
+
+## L2 逐值复核与可选加速
+
+`audit_l1_l2.py` 在内存中回放原始行情。使用 `--report` 只写逐列统计，
+不调用日更、合并写盘或因子字典生成。对照日期必须有独立的官方分区。
+双侧空值计一致，单侧空值或存储值不等计差异，类型另查。发现差异返回 1。
+复核工具拒绝带自建标记的参考分区。若旧 `provenance.json` 与当前文件的 SHA-256
+不同，会提示核实替换来源。复核口径和跨日结果见[12 月 7 至 25 日复核](../../docs/l1_l2_factors跨日复核_20261228.md)。
+使用 `--symbols-file` 可以逐日核对同一组 L2 标的，每行一个后缀式代码。L1 仍核对全天。
+
+日更默认保留竞价后静态报价。历史回放若已确认当日少一条静态重复报价，
+`audit_l1_l2.py`、`build_l2_daily.py` 和 `build_l2_wind.py` 可显式传入
+`--auction-gap-ms START END`，区间为一分钟内的毫秒数，左闭右开。
+只对指定的一个交易日生效。复现 12 月 18 日旧时钟用 `16100 18250`。
+该时段每天可能不同，不应把旧值写入日更任务。
+
+默认输入为逐笔和十档快照。股数恢复需要同日委托、成交、撤单及快照总量，
+缺少委买卖总量的竞价快照若与估计时刻不符，仅在前后 100 毫秒内符合累计成交量、
+买卖两侧手数且股数解唯一时恢复零股。无法验证时保留原手数换算值。Wind CSV 入口直接用其股数。
+三条入口共用相关系数、协方差和盘口斜率的计算顺序。
+冲击弹性拟合优先使用 SciPy 的 `gelsd`，缺少 SciPy 时回退到 NumPy，尾数可能不同。
+
+长序列的融合乘加可直接用 Python。若机器有 Rust 编译器，可在本机执行以下
+PowerShell 命令加速。动态库仅适用于当前平台和 CPU，不随仓库分发。
+更新 `moments.rs` 后重新编译，新的 Python 进程会自动加载。
+
+```powershell
+$ref = 'tools/ashare_daily/ashare_daily/l2_ref'
+rustc --crate-type cdylib -O -C target-cpu=native "$ref/moments.rs" -o "$ref/_moments.dll"
+```
+
+Linux 和 macOS 分别输出同目录的 `_moments.so` 和 `_moments.dylib`。
 
 ## 数据目录约定
 

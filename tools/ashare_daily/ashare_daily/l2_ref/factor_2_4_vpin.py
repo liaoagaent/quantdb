@@ -5,6 +5,7 @@ VPIN: 等量分桶法, bucket_size=总成交量/N
 """
 import numpy as np, pandas as pd, math
 from .hf_common import *
+from .moments import correlation
 
 def _vpin(deal, n_buckets):
     d = deal[(deal['price']>0)&(deal['volume']>0)]
@@ -91,7 +92,7 @@ def compute(stock_dir):
         rets = d_sorted['price'].pct_change().abs().dropna()
         vols = d_sorted['volume'].iloc[1:]
         if len(rets) == len(vols) and len(rets) > 2:
-            o['micro_volume_sync'] = float(rets.corr(vols))
+            o['micro_volume_sync'] = correlation(rets.to_numpy(), vols.to_numpy())
         else:
             o['micro_volume_sync'] = np.nan
     else:
@@ -112,7 +113,11 @@ def compute(stock_dir):
         x = np.arange(len(vpin_series))
         y = vpin_series.values
         if x.std() > 0:
-            o['micro_vpin_trend'] = float(np.polyfit(x, y, 1)[0])
+            xc = x - x.mean()
+            yc = y - y.mean()
+            o['micro_vpin_trend'] = float(
+                np.linalg.lstsq(xc[:, None], yc, rcond=None)[0][0]
+            )
         else:
             o['micro_vpin_trend'] = np.nan
     else:

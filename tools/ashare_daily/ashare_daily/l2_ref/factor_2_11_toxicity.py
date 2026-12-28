@@ -5,6 +5,7 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
+from .moments import correlation
 
 def compute(stock_dir):
     deal = load_deal(stock_dir)
@@ -198,7 +199,7 @@ def compute(stock_dir):
         future_ret = np.diff(prices[5:])  # 5笔后的价格变化
         min_len = min(len(signed_vol), len(future_ret))
         if min_len > 10:
-            corr = np.corrcoef(signed_vol[:min_len], future_ret[:min_len])[0, 1]
+            corr = correlation(signed_vol[:min_len], future_ret[:min_len])
             o['micro_information_share'] = float(corr) if np.isfinite(corr) else np.nan
         else:
             o['micro_information_share'] = np.nan
@@ -211,7 +212,7 @@ def compute(stock_dir):
     if vpin_series and len(vpin_series) > 3:
         v = np.array(vpin_series)
         if len(v) >= 4:
-            corr = np.corrcoef(v[:-1], v[1:])[0, 1]
+            corr = correlation(v[:-1], v[1:])
             o['micro_toxicity_persistence'] = float(corr) if np.isfinite(corr) else np.nan
         else:
             o['micro_toxicity_persistence'] = np.nan

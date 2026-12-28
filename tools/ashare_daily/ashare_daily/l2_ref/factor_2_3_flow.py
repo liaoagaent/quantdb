@@ -5,6 +5,7 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
+from .moments import correlation
 
 def compute(stock_dir):
     deal = load_deal(stock_dir)
@@ -86,7 +87,8 @@ def compute(stock_dir):
     amt_total = dg['amount'].sum()
     imb_5min = ((buy_total - sell_total) / amt_total).dropna()
     if len(imb_5min) > 1:
-        o['flow_imbalance_autocorr'] = float(imb_5min.autocorr(lag=1)) if imb_5min.autocorr(lag=1) == imb_5min.autocorr(lag=1) else np.nan
+        imb = imb_5min.to_numpy()
+        o['flow_imbalance_autocorr'] = correlation(imb[1:], imb[:-1])
     else:
         o['flow_imbalance_autocorr'] = np.nan
 

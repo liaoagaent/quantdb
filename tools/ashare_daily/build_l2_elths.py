@@ -5,7 +5,7 @@ Deal/order stream and base 3s .img snapshots come from the Rust-collected
 `.tck/.img`; elths provides exact-share 10-level book quantities overlaid on
 matching timestamps (fixes TDX .img lot rounding while keeping .img's richer
 closing-auction depth coverage).  Official midday/15:01:30 row-set rules are
-then applied.  Falls back to .img-only or elths-only if one source is missing.
+then applied. Empty elths results retain the recovered .img quantities.
 
 Example:
   python tools/ashare_daily/build_l2_elths.py --date 20261218 --workers 8 \
@@ -76,59 +76,22 @@ def _elths_rows_frame(rows: list) -> pd.DataFrame:
     return df.sort_values("seconds", kind="mergesort").drop_duplicates("seconds", keep="last").reset_index(drop=True)
 
 
-def _img_rows_frame(img: pd.DataFrame, l2_mod) -> pd.DataFrame:
-    """Build the raw .img snapshot frame (before official row-set enrichment)."""
-    snap = pd.DataFrame({
-        "seconds": l2_mod._time_sec(img["time_ms"].to_numpy()),
-        "price_img": img["last"].to_numpy(dtype=float),
-        "pre_close": img["pre_close"].to_numpy(dtype=float),
-        "open": img["open"].to_numpy(dtype=float),
-        "high": img["high"].to_numpy(dtype=float),
-        "low": img["low"].to_numpy(dtype=float),
-        "cum_volume": img["total_volume_shares"].to_numpy(dtype=float),
-    })
-    for i in range(1, 11):
-        snap[f"ask_price{i}"] = img[f"ask_px_{i}"].to_numpy(dtype=float)
-        snap[f"bid_price{i}"] = img[f"bid_px_{i}"].to_numpy(dtype=float)
-        snap[f"ask_vol{i}"] = img[f"ask_vol_{i}"].to_numpy(dtype=float) * 100.0
-        snap[f"bid_vol{i}"] = img[f"bid_vol_{i}"].to_numpy(dtype=float) * 100.0
-    return snap.sort_values("seconds", kind="mergesort").drop_duplicates("seconds", keep="last").reset_index(drop=True)
-
-
-def _overlay_elths_on_img(img: pd.DataFrame, rows: list, symbol: str, l2_mod) -> pd.DataFrame:
-    """Fast hybrid: keep .img row set (closest to official timestamps) and overlay
-    exact-share elths book levels on matching timestamps.
-
-    elths carries fractional shares which TDX .img rounds to lots; .img in turn
-    has better coverage in closing call-auction deep levels.  Overlay combines
-    both and then applies the official midday/after-hours row-set rules.
-    """
-    im = _img_rows_frame(img, l2_mod)
-    el = _elths_rows_frame(rows)
+def _overlay_elths_on_img(im: pd.DataFrame, rows: list) -> pd.DataFrame:
+    """Overlay observed levels before lunch carry, keeping replayed gaps."""
     if im.empty:
-        return pd.DataFrame()
-    elj = im[["seconds"]].join(el.set_index("seconds"), on="seconds")
-    has_el = elj["elt_price"].notna().to_numpy()
+        return im
+    el = _elths_rows_frame(rows).set_index("seconds")
+    aligned = el.reindex(im["seconds"].to_numpy())
     for side in ("bid", "ask"):
         for j in range(1, 11):
             pcol = f"{side}_price{j}"
             vcol = f"{side}_vol{j}"
-            mask = has_el & (elj[pcol].to_numpy() > 0)
-            im[pcol] = np.where(mask, elj[pcol].to_numpy(), im[pcol].to_numpy())
-            im[vcol] = np.where(mask, elj[vcol].to_numpy(), im[vcol].to_numpy())
-    im["price"] = np.where(
-        has_el & (elj["elt_price"].to_numpy() > 0),
-        elj["elt_price"].to_numpy(),
-        im["price_img"].to_numpy(),
-    )
-    df = l2_mod.prepare_snapshot_frame(im, symbol)
-    df = df[(df["seconds"] >= 33300.0) & (df["bid_price1"] > 0)].copy()
-    if df.empty:
-        return df
-    df["pre_close"] = df["pre_close"].ffill().fillna(float(img["pre_close"].iloc[0]) if len(img) else 0.0)
-    df["cum_volume"] = df["cum_volume"].ffill().fillna(0.0)
-    df["volume"] = df["cum_volume"].diff().fillna(df["cum_volume"].iloc[0] if len(df) else 0.0).clip(lower=0.0)
-    return df.reset_index(drop=True)
+            mask = aligned[pcol].to_numpy() > 0
+            im[pcol] = np.where(mask, aligned[pcol].to_numpy(), im[pcol].to_numpy())
+            im[vcol] = np.where(mask, aligned[vcol].to_numpy(), im[vcol].to_numpy())
+    price = aligned["elt_price"].to_numpy()
+    im["price"] = np.where(price > 0, price, im["price"].to_numpy())
+    return im
 
 
 def _elths_only_snapshot(rows: list, img: pd.DataFrame, symbol: str, l2_mod) -> pd.DataFrame:
@@ -137,7 +100,6 @@ def _elths_only_snapshot(rows: list, img: pd.DataFrame, symbol: str, l2_mod) -> 
     if df.empty:
         return df
     df = l2_mod.prepare_snapshot_frame(df, symbol)
-    df = df[(df["seconds"] >= 33300.0) & (df["bid_price1"] > 0)].copy()
     df["price"] = pd.to_numeric(df.get("elt_price"), errors="coerce").fillna(0.0)
     im = pd.DataFrame({
         "seconds": l2_mod._time_sec(img["time_ms"].to_numpy()) if len(img) else np.array([], dtype=float),
@@ -166,41 +128,36 @@ def _build_elths_frames(tck: pd.DataFrame, img: pd.DataFrame, rows: list, symbol
         sys.path.insert(0, str(TOOL_DIR))
     from ashare_daily import l2
 
-    _, deal, order = l2._build_frames(tck, img, symbol)
-    if not rows:
-        snap, _, _ = l2._build_frames(tck, img, symbol)
-        return snap, deal, order
-    snap = _overlay_elths_on_img(img, rows, symbol, l2)
-    if snap.empty:
+    def overlay(frame):
+        return _overlay_elths_on_img(frame, rows)
+
+    snap, deal, order = l2._build_frames(
+        tck, img, symbol, overlay=overlay if rows else None
+    )
+    if rows and snap.empty:
         snap = _elths_only_snapshot(rows, img, symbol, l2)
-    if snap.empty:
-        snap, _, _ = l2._build_frames(tck, img, symbol)
     return snap, deal, order
 
 
 def _worker(task):
-    symbols, date_str, raw_root_s, l1_path_s, l2_cols = task
+    symbols, date_str, raw_root_s, l1_path_s = task
     if str(TOOL_DIR) not in sys.path:
         sys.path.insert(0, str(TOOL_DIR))
     if ELTHS_SRC not in sys.path:
         sys.path.insert(0, ELTHS_SRC)
     from ashare_daily import l2
-    from ashare_daily.l2_ref import hf_common
+
+    from backend.shared.stock_utils import StockCodeUtil
     from elths import ThsClient
 
     l1df = pd.read_parquet(l1_path_s)
     l1df["symbol"] = l1df["symbol"].astype(str)
     l1_map = {r["symbol"]: r for r in l1df.to_dict(orient="records")}
-    mods = l2._modules()
-    flow_cols = ("flow_net_amount", "flow_buy_amount", "flow_sell_amount",
-                 "flow_super_net", "flow_large_net", "flow_medium_net", "flow_small_net")
     date_iso = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}"
     raw_root = Path(raw_root_s)
     out_rows = []
     errors = []
     fallback = 0
-    out_cols = [c for c in l1df.columns if c != "time"] + [c for c in l2_cols if c not in l1df.columns]
-    # ensure exact final column order is handled by parent; dict keys are enough
     try:
         client = ThsClient(timeout=10)
         client.connect_cached(qr_timeout=2)
@@ -212,7 +169,9 @@ def _worker(task):
             if l1_row is None:
                 continue
             try:
-                code = sym.split(".")[0]
+                code, market = StockCodeUtil.split_suffix(sym)
+                if not code or market not in {"SH", "SZ", "BJ"}:
+                    raise ValueError(f"Invalid L2 symbol {sym}")
                 erows = client.l2.history_depth10(code, date=date_iso, timeout=15)
                 tck, img = l2.load_raw_for_symbol(raw_root, date_str, sym)
                 if erows:
@@ -220,24 +179,8 @@ def _worker(task):
                 else:
                     snap, deal, order = l2._build_frames(tck, img, sym)
                     fallback += 1
-                hf_common.set_context(snap=snap, deal=deal, order=order)
-                f = {}
-                for mod in mods:
-                    try:
-                        r = mod.compute(sym)
-                        if r:
-                            f.update(r)
-                    except Exception:
-                        continue
-                for c in flow_cols:
-                    v = f.get(c, np.nan)
-                    try:
-                        f[c] = float(v) / 1e4
-                    except Exception:
-                        f[c] = np.nan
-                row = {c: l1_row.get(c) for c in l1_row}
-                for c in l2_cols:
-                    row[c] = l2._safe_float(f.get(c, np.nan))
+                row = dict(l1_row)
+                row.update(l2.compute_frames(snap, deal, order, sym))
                 out_rows.append(row)
             except Exception as exc:  # noqa: BLE001
                 errors.append((sym, f"{type(exc).__name__}: {str(exc)[:160]}"))
@@ -284,7 +227,7 @@ def main() -> int:
     n_chunks = workers
     chunks = [syms[i::n_chunks] for i in range(n_chunks)]
     # round-robin preserves symbol coverage; fine
-    tasks = [(chunk, date_str, str(raw_root), str(l1_path), list(l2.L2_COLUMNS)) for chunk in chunks if chunk]
+    tasks = [(chunk, date_str, str(raw_root), str(l1_path)) for chunk in chunks if chunk]
     t0 = time.time()
     all_rows: list[dict] = []
     all_errors: list = []
@@ -311,6 +254,7 @@ def main() -> int:
         fallback_total += fb
     df = pd.DataFrame(all_rows)
     if not df.empty:
+        l2.align_count_types(df)
         df["symbol"] = df["symbol"].astype(str)
         df["date"] = pd.to_datetime(date_str)
         df = df.reindex(columns=expected_cols).sort_values("symbol").reset_index(drop=True)

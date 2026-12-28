@@ -4,6 +4,20 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
+from .moments import covariance
+
+
+def _impact_slope(ln_vol, abs_dprice):
+    """Scale the design matrix before fitting the impact regression."""
+    try:
+        from scipy.linalg import lstsq
+    except ImportError:
+        return float(np.polyfit(ln_vol, abs_dprice, 1)[0])
+    lhs = np.vander(ln_vol, 2)
+    scale = np.sqrt((lhs * lhs).sum(axis=0))
+    lhs /= scale
+    coef = lstsq(lhs, abs_dprice, lapack_driver="gelsd")[0]
+    return float(coef[0] / scale[0])
 
 def compute(stock_dir):
     deal = load_deal(stock_dir)
@@ -73,7 +87,7 @@ def compute(stock_dir):
     # Δprice = λ × signed_vol + ε, λ应为正(买压推高价格)
     signed_vol = np.where(sides[:-1]==0, vols[:-1], -vols[:-1])
     if len(dprice) >= 5 and np.var(signed_vol) > 0:
-        lam = np.cov(dprice, signed_vol)[0,1] / np.var(signed_vol)
+        lam = covariance(dprice, signed_vol) / np.var(signed_vol)
         # 取绝对值确保为正, 并winsorize
         o['micro_kyle_lambda'] = float(abs(lam))
     else:
@@ -93,7 +107,7 @@ def compute(stock_dir):
     if len(dprice) >= 10:
         ln_vol = np.log(vols[:-1] + 1)
         if np.var(ln_vol) > 0:
-            o['micro_impact_elasticity'] = float(np.polyfit(ln_vol, np.abs(dprice), 1)[0])
+            o['micro_impact_elasticity'] = _impact_slope(ln_vol, np.abs(dprice))
         else:
             o['micro_impact_elasticity'] = np.nan
     else:
