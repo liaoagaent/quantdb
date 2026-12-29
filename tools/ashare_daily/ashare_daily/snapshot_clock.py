@@ -52,7 +52,19 @@ def _lunch_grid(step: int, phase: int, offset_ms=None, *, delayed=False) -> np.n
             # though the static quotes keep their original integer seconds.
             # 8.234 s and 8.249 s bracket the middle cutoff on two replays.
             count = 177 + sum(clock + int(delayed) >= x for x in (4.04, 8.24, 15.4))
-    return 46800 + phase - np.arange(count, 0, -1) * step
+    # Full exports show the gaps at 12:55 and then 12:53. Omitting the
+    # first one or two repeats instead preserves the row count but changes
+    # the time weights used by micro_qsp_time.
+    if step == 60:
+        start = 41460
+    else:
+        # At phase 29 the missing slot is a boundary repeat. The caller
+        # may also shift the whole grid back one step across the open.
+        boundary = phase <= 3 or (phase == 29 and count == 179)
+        start = 41430 if boundary else 41400
+    grid = np.arange(start + phase, 46800, step)
+    gaps = np.array([46500, 46380]) + phase
+    return grid[~np.isin(grid, gaps[: len(grid) - count])]
 
 
 def _carry(row: pd.DataFrame, marks: np.ndarray) -> pd.DataFrame:
@@ -64,7 +76,8 @@ def _carry(row: pd.DataFrame, marks: np.ndarray) -> pd.DataFrame:
         out["time"] = (
             marks // 3600 * 10000 + marks // 60 % 60 * 100 + marks % 60
         ) * 1000
-    for col in ("volume", "amount", "deal_count"):
+    # Wind reports a cumulative trade count, including on static repeats.
+    for col in ("volume", "amount"):
         if col in out:
             out[col] = 0
     return out
@@ -226,8 +239,9 @@ def prepare_snapshot_frame(
         i = result.seconds.searchsorted(33960 + phase)
         if 0 < i < len(result) and result.seconds.iloc[i] == 33960 + phase:
             fields = [k for k in result if k.startswith(("bid_", "ask_"))]
-            fields += [k for k in ("price", "cum_volume") if k in result]
-            increments = ("volume", "amount", "deal_count")
+            cumulative = ("price", "cum_volume", "cum_amount", "deal_count")
+            fields += [k for k in cumulative if k in result]
+            increments = ("volume", "amount")
             if fields and all(
                 k not in result or result[k].iloc[i] == 0 for k in increments
             ):

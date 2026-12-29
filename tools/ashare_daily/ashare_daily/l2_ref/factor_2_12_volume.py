@@ -5,7 +5,7 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
-from .moments import correlation
+from .moments import correlation, volume_moments
 
 def compute(stock_dir):
     deal = load_deal(stock_dir)
@@ -140,16 +140,11 @@ def compute(stock_dir):
     
     # ==================== 成交量分布 [4维] ====================
     
-    # 12. vol_skew: 成交量偏度(按分钟)
+    # 12–13. 分钟成交量偏度和峰度
     if len(unique_min) > 5:
-        o['vol_skew'] = float(pd.Series(min_vols).skew())
+        o['vol_skew'], o['vol_kurtosis'] = volume_moments(min_vols)
     else:
         o['vol_skew'] = np.nan
-    
-    # 13. vol_kurtosis: 成交量峰度(按分钟)
-    if len(unique_min) > 5:
-        o['vol_kurtosis'] = float(pd.Series(min_vols).kurtosis())
-    else:
         o['vol_kurtosis'] = np.nan
     
     # 14. vol_gini: 成交量基尼系数(不均匀度)

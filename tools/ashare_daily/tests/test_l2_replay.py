@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ashare_daily import l2  # noqa: E402
 from ashare_daily.l2_ref import factor_2_10_liquidity as liquidity  # noqa: E402
 from ashare_daily.l2_ref import factor_2_5_depth as depth  # noqa: E402
+from ashare_daily.l2_ref import factor_2_6_order_flow as flow  # noqa: E402
 from ashare_daily.l2_ref import moments  # noqa: E402
 from audit_l1_l2 import _read_reference, compare, summarize  # noqa: E402
 
@@ -84,11 +85,45 @@ def test_late_trading_clock_advances_lunch_count_without_moving_quotes():
     late = _lunch_grid(30, 8, 249)
     assert len(early) == 178
     assert len(late) == 179
-    assert np.array_equal(early, late[1:])
+    assert np.array_equal(early, late[late != 46388])
+    assert 46508 not in late
     assert np.array_equal(late, _lunch_grid(30, 8, 24, delayed=True))
     assert len(_lunch_grid(30, 3, 14, delayed=True)) == 177
     assert len(_lunch_grid(30, 15, 14, delayed=True)) == 180
     assert len(_lunch_grid(60, 6, 144, delayed=True)) == 87
+
+
+def test_lunch_skips_late_repeats_and_preserves_cumulative_count():
+    frame = pd.DataFrame(
+        {
+            "seconds": [33246, 41400, 46800],
+            "volume": [0, 100, 100],
+            "deal_count": [0, 24, 25],
+        }
+    )
+    out = l2.prepare_snapshot_frame(frame, "000001.SZ", compressed=False)
+    lunch = out[out.seconds.between(41404, 46799)]
+    assert lunch.seconds.iloc[0] == 41466
+    assert not lunch.seconds.isin([46386, 46506]).any()
+    assert (lunch.volume == 0).all()
+    assert (lunch.deal_count == 24).all()
+
+
+def test_static_repeat_requires_unchanged_trade_count():
+    frame = pd.DataFrame(
+        {
+            "seconds": [33258, 33900, 33978, 34038],
+            "volume": [0, 300, 0, 0],
+            "price": [0, 5, 5, 5],
+            "deal_count": [0, 12, 12, 12],
+        }
+    )
+    kwargs = {"compressed": False, "offset_ms": 100, "auction_gap_ms": (18000, 18200)}
+    out = l2.prepare_snapshot_frame(frame, "000001.SZ", **kwargs)
+    assert 33978 not in out.seconds.values
+    frame.loc[2, "deal_count"] += 1
+    out = l2.prepare_snapshot_frame(frame, "000001.SZ", **kwargs)
+    assert 33978 in out.seconds.values
 
 
 def test_sh_heartbeat_does_not_duplicate_late_real_quote():
@@ -175,6 +210,73 @@ def test_invalid_and_constant_correlation():
     assert np.isnan(moments.correlation([1, np.nan], [1, 2]))
     assert np.isnan(moments.covariance([1], [2]))
     assert moments.covariance([1, 1], [1, 2]) == 0
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_exchange_id_ties_use_decimal_text_without_mutating_feed(reverse):
+    orders = pd.DataFrame(
+        {
+            "seconds": [1.0, 1.0, 1.0, 1.001, 2.0],
+            "exch_order_id": [99, 100, 100, 1, 0],
+            "volume": [1, 2, 3, 4, 5],
+        }
+    )
+    if reverse:
+        orders = orders.iloc[[3, 0, 1, 2, 4]]
+    original = orders.copy()
+    sorted_orders = flow._ordered_events(orders)
+    assert sorted_orders.volume.tolist() == [2, 3, 1, 4, 5]
+    pd.testing.assert_frame_equal(orders, original)
+    legacy = orders.drop(columns="exch_order_id")
+    assert flow._ordered_events(legacy) is legacy
+
+
+def test_fused_line_fit_and_python_fallback(monkeypatch):
+    pytest.importorskip("scipy")
+    x = np.arange(51)
+    y = ((x * 11 + 3) % 17) / 17.0
+    original = y.copy()
+    slope = moments.linear_slope(x, y)
+    monkeypatch.setattr(moments, "_axpy", None)
+    assert moments.linear_slope(x, y) == slope
+    np.testing.assert_array_equal(y, original)
+    assert slope.hex() == "0x1.63da0163da029p-10"
+    assert np.isnan(moments.linear_slope([1, 1, 1], [2, 3, 4]))
+    with pytest.raises(ValueError, match="paired"):
+        moments.linear_slope(x, y[:-1])
+
+
+def test_householder_update_keeps_the_product_residual(monkeypatch):
+    x = np.array([1.0 + 2.0**-27])
+    scale = 1.0 - 2.0**-27
+    y = np.array([-1.0])
+    for native in (moments._axpy, None):
+        monkeypatch.setattr(moments, "_axpy", native)
+        assert moments._update_tail(x, scale, y).item() == -(2.0**-54)
+        assert y.item() == -1.0
+
+
+def test_volume_moments_keep_sample_counts_and_skip_missing():
+    assert np.isnan(moments.volume_moments([1, 2, np.nan])).all()
+    assert moments.volume_moments([3, 3, np.nan, 3, 3]) == (0.0, 0.0)
+    skew, kurt = moments.volume_moments([1, 2, 3])
+    assert skew == 0.0 and np.isnan(kurt)
+    assert moments.volume_moments([1, 2, np.nan, 3, 4]) == pytest.approx((0.0, -1.2))
+    assert np.isnan(moments.realized_moments([0.0, 0.0], 0.0)).all()
+
+
+def test_reference_scalar_power_rounding():
+    import math
+
+    if moments._power is math.pow:
+        pytest.skip("VC++ 2013 scalar pow unavailable")
+    j = np.arange(9)
+    v = (246 * (j + 3) ** 4 + 101 * j) % 200000
+    assert moments.volume_moments(v)[0].hex() == "0x1.8fd617b4ac39bp-1"
+    r = ((125 * (j + 3) ** 4 + 101 * j) % 200000) / 173601.0 - 0.5
+    skew, kurt = moments.realized_moments(r, (r * r).sum())
+    assert skew.hex() == "-0x1.11f61260482e7p-1"
+    assert kurt.hex() == "0x1.a20f5c87d252bp+0"
 
 
 def test_roll_normalizes_current_returns_before_lagged_returns():

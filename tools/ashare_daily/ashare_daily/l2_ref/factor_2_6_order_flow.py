@@ -6,9 +6,35 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
+from .moments import volume_moments
+
+
+def _ordered_events(df: pd.DataFrame) -> pd.DataFrame:
+    """Reproduce the summation order without reordering the shared feed."""
+    if "exch_order_id" not in df or len(df) < 2:
+        return df
+    seconds = df["seconds"].to_numpy()
+    ids = df["exch_order_id"].to_numpy()
+    # Wind and TDX normally arrive in time order. Only materialize decimal
+    # strings for ties. Within a millisecond "100" precedes "99".
+    if np.any(seconds[1:] < seconds[:-1]):
+        return df.iloc[np.lexsort((ids.astype(str), seconds))]
+    ties = np.flatnonzero(seconds[1:] == seconds[:-1])
+    if not len(ties):
+        return df
+    tied = np.zeros(len(df), dtype=bool)
+    tied[ties] = tied[ties + 1] = True
+    rows = np.flatnonzero(tied)
+    order = np.lexsort((ids[rows].astype(str), seconds[rows]))
+    if np.all(order[1:] > order[:-1]):
+        return df
+    index = np.arange(len(df))
+    index[rows] = rows[order]
+    return df.iloc[index]
+
 
 def compute(stock_dir):
-    df = load_order(stock_dir)
+    df = _ordered_events(load_order(stock_dir))
     if df.empty: return None
     o = {'wind_code': str(stock_dir).split('/')[-1]}
     
@@ -112,7 +138,7 @@ def compute(stock_dir):
     
     # flow_order_size_skew [1维]
     vols = df.loc[new_mask, 'volume']
-    o['flow_order_size_skew'] = float(vols.skew()) if len(vols) > 2 else np.nan
+    o['flow_order_size_skew'] = volume_moments(vols, kurtosis=False)[0]
     
     # flow_order_large_ratio [1维]
     if not vols.empty:

@@ -1,6 +1,17 @@
 //! Optional acceleration for moments.py. Keep the block order identical.
 
 /// # Safety
+/// Both inputs must have n doubles. The destination is writable and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn l2_axpy_v1(n: usize, scale: f64, x: *const f64, y: *mut f64) {
+    let x = unsafe { std::slice::from_raw_parts(x, n) };
+    let y = unsafe { std::slice::from_raw_parts_mut(y, n) };
+    for (a, b) in x.iter().zip(y) {
+        *b = a.mul_add(scale, *b);
+    }
+}
+
+/// # Safety
 /// `input` contains two contiguous rows of n doubles. `out` holds three doubles.
 #[no_mangle]
 pub unsafe extern "C" fn l2_products_v1(input: *const f64, n: usize, out: *mut f64) {

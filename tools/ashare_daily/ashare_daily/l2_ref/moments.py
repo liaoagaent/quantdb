@@ -1,4 +1,4 @@
-"""Reference reduction order for the daily L2 correlation factors."""
+"""Reference arithmetic for daily L2 moments and two-column regressions."""
 
 import ctypes
 import math
@@ -36,29 +36,159 @@ def _load_fma():
 _fma = _load_fma()
 
 
+def _load_power():
+    """Use the matching scalar pow when the VC++ 2013 runtime is installed."""
+    if sys.platform == "win32":
+        try:
+            op = ctypes.CDLL("msvcr120.dll", winmode=0x800).pow  # System32 only
+            op.argtypes = [ctypes.c_double, ctypes.c_double]
+            op.restype = ctypes.c_double
+            return op
+        except (AttributeError, OSError):
+            pass
+    return math.pow
+
+
+_power = _load_power()
+
+
+def realized_moments(returns, rv):
+    """Use scalar powers before summing the five-minute returns."""
+    if not rv > 0:
+        return np.nan, np.nan
+    r = np.asarray(returns, dtype=np.float64)
+    n = len(r)
+    if _power is math.pow:
+        s3, s4 = (r**3).sum(), (r**4).sum()
+    else:
+        s3 = np.fromiter((_power(x, 3) for x in r), float, count=n).sum()
+        s4 = np.fromiter((_power(x, 4) for x in r), float, count=n).sum()
+    return float(math.sqrt(n) * s3 / _power(rv, 1.5)), float(n * s4 / _power(rv, 2))
+
+
+def volume_moments(values, *, kurtosis=True):
+    """Adjusted sample skewness and excess kurtosis of share counts.
+
+    Keep the array products separate from scalar powers. Squaring the sum
+    by multiplication changes the last bit on some inputs.
+    """
+    v = np.asarray(values, dtype=np.float64)
+    missing = np.isnan(v)
+    n = len(v) - int(missing.sum())
+    if n < 3:
+        return np.nan, np.nan
+    if missing.any():
+        v = np.where(missing, 0.0, v)
+    d = v - v.sum() / n
+    d[missing] = 0.0
+    d2 = d * d
+    m2 = d2.sum()
+    eps = np.finfo(float).eps * np.abs(v).max()
+    if m2 <= eps**2 * n:
+        return 0.0, 0.0 if kurtosis and n >= 4 else np.nan
+    m3 = (d2 * d).sum()
+    if abs(m3) < eps**3 * n:
+        m3 = 0.0
+    skew = n * _power(n - 1, 0.5) / (n - 2) * (m3 / _power(m2, 1.5))
+    if not kurtosis or n < 4:
+        return float(skew), np.nan
+    m4 = (d2 * d2).sum()
+    if m4 < eps**4 * n:
+        m4 = 0.0
+    num = n * (n + 1) * (n - 1) * m4
+    den = (n - 2) * (n - 3) * _power(m2, 2)
+    adj = 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+    return float(skew), float(num / den - adj)
+
+
 def _load_native():
     """Optional local build of moments.rs for long tick series."""
     suffix = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
     path = Path(__file__).resolve().with_name("_moments" + suffix)
     if not path.is_file():
-        return None
+        return None, None
     try:
-        op = ctypes.CDLL(str(path)).l2_products_v1
+        lib = ctypes.CDLL(str(path))
+        op = lib.l2_products_v1
     except (AttributeError, OSError) as exc:
         warnings.warn(
             f"Using Python L2 reductions, cannot load {path}: {exc}", stacklevel=2
         )
-        return None
+        return None, None
     op.argtypes = [
         np.ctypeslib.ndpointer(np.float64, ndim=2, flags="C_CONTIGUOUS"),
         ctypes.c_size_t,
         np.ctypeslib.ndpointer(np.float64, shape=(3,)),
     ]
     op.restype = None
-    return op
+    axpy = getattr(lib, "l2_axpy_v1", None)
+    if axpy is not None:
+        vector = np.ctypeslib.ndpointer(np.float64, ndim=1, flags="C_CONTIGUOUS")
+        axpy.argtypes = [ctypes.c_size_t, ctypes.c_double, vector, vector]
+        axpy.restype = None
+    return op, axpy
 
 
-_native = _load_native()
+_native, _axpy = _load_native()
+
+
+def _update_tail(x, scale, y):
+    """Apply a Householder update with one rounding per element."""
+    if x.shape != y.shape:
+        raise ValueError("Householder vector and target must have the same shape")
+    out = y.copy()
+    if _axpy is not None:
+        _axpy(len(out), scale, x, out)
+    else:
+        for i, a in enumerate(x):
+            out[i] = _fma(a, scale, out[i])
+    return out
+
+
+def linear_slope(x, y):
+    """Scaled least squares for an intercept and one predictor.
+
+    Apply the two Householder reflectors explicitly. A generic least-squares
+    driver may round the product before subtracting it in a reflector, even
+    when the rest of the matrix update uses fused multiply-add.
+    """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if x.ndim != 1 or x.shape != y.shape:
+        raise ValueError("Expected paired one-dimensional observations")
+    if len(x) < 3 or np.ptp(x) == 0:
+        return np.nan
+    try:
+        from scipy.linalg import blas, lapack, svd
+    except ImportError:
+        return float(np.polyfit(x, y, 1)[0])
+
+    def project(vector, tau, target):
+        dot = blas.dgemv(1.0, vector[:, None], target[1:], trans=1)[0]
+        weight = dot + target[0]
+        return _fma(-tau, weight, target[0]), -tau * weight
+
+    # Keep this row-major for the column sums, as in a linear Vandermonde fit.
+    design = np.vander(x, 2)
+    scale = np.sqrt((design * design).sum(axis=0))
+    a, b = np.asfortranarray(design / scale).T
+    r00, first, tau = lapack.dlarfg(len(x), a[0], a[1:])
+    r01, alpha = project(first, tau, b)
+    tail = _update_tail(first, alpha, b[1:])
+    r11, second, tau2 = lapack.dlarfg(len(tail), tail[0], tail[1:])
+    y0, alpha = project(first, tau, y)
+    y1, _ = project(second, tau2, _update_tail(first, alpha, y[1:]))
+
+    # The triangular 2x2 remainder is already bidiagonal. Normalize before
+    # its SVD and undo each scale separately, retaining the rotation order.
+    inv = 1.0 / max(abs(r00), abs(r01), abs(r11))
+    upper = np.array([[r00, r01], [0.0, r11]]) * inv
+    u, s, vt = svd(upper, lapack_driver="gesvd")
+    if s[1] <= len(x) * np.finfo(float).eps * s[0]:
+        return float(np.polyfit(x, y, 1)[0])
+    left = _fma(u[0, 0], y0, u[1, 0] * y1) * (1.0 / s[0])
+    right = _fma(u[1, 1], y1, u[0, 1] * y0) * (1.0 / s[1])
+    return float(_fma(vt[0, 0], left, vt[1, 0] * right) * inv / scale[0])
 
 
 def _products(x, y):

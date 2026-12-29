@@ -86,6 +86,16 @@ def load_snapshot(stock_dir: str | Path, *, deal=None, auction_gap_ms=None) -> p
             df[c] = pd.to_numeric(df[c], errors="coerce") / 10000.0
     df["seconds"] = _parse_time(df["time"])
     df["time"] = pd.to_numeric(df["time"], errors="coerce")
+    # Newer Wind exports already include the official midday heartbeat rows
+    # and stop at the official after-hours cutoff.  Rebuilding their rows
+    # with the compressed-.img clock heuristic changes the row set on a few
+    # stocks (extra/missing midday rows).  Older exports lack midday rows and
+    # run past 15:01:30, so they still need the legacy enrichment path.
+    sec = df["seconds"]
+    has_lunch = bool(((sec > 41403) & (sec < 46800)).any())
+    within_close = float(sec.max()) <= 54090.0 if len(sec) else False
+    if has_lunch or within_close:
+        return df.sort_values("seconds", kind="stable").reset_index(drop=True)
     return _enrich_snapshot(df, stock_dir, deal=deal, auction_gap_ms=auction_gap_ms)
 
 

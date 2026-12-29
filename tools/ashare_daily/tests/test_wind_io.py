@@ -12,6 +12,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ashare_daily import wind_io  # noqa: E402
 
 
+def test_load_snapshot_preserves_exported_midday_quotes(tmp_path: Path):
+    # The two quotes at noon differ. Rebuilding from the morning loses both.
+    df = pd.DataFrame(
+        [
+            [1, 0, 20261218, 113000000, 101000],
+            [1, 0, 20261218, 130000000, 104000],
+            [1, 0, 20261218, 120000000, 102000],
+            [1, 0, 20261218, 120000000, 103000],
+        ],
+        columns=wind_io.SNAP_COLS[:5],
+    )
+    folder = tmp_path / "600001.SH"
+    folder.mkdir()
+    df.to_csv(folder / "行情.csv", index=False, encoding="gbk")
+    out = wind_io.load_snapshot(folder)
+    assert out.seconds.tolist() == [41400, 43200, 43200, 46800]
+    assert out.price.tolist() == [10.1, 10.2, 10.3, 10.4]
+
+
 def test_enrich_snapshot_adds_midday_rows_and_trims_after_hours(tmp_path: Path) -> None:
     base = {
         "time": [41402000, 46802000, 150002000, 150023000, 150200000],

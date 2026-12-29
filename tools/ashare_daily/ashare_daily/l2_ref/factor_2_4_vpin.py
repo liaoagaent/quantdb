@@ -5,7 +5,7 @@ VPIN: 等量分桶法, bucket_size=总成交量/N
 """
 import numpy as np, pandas as pd, math
 from .hf_common import *
-from .moments import correlation
+from .moments import correlation, linear_slope
 
 def _vpin(deal, n_buckets):
     d = deal[(deal['price']>0)&(deal['volume']>0)]
@@ -112,14 +112,7 @@ def compute(stock_dir):
     if len(vpin_series) >= 3:
         x = np.arange(len(vpin_series))
         y = vpin_series.values
-        if x.std() > 0:
-            xc = x - x.mean()
-            yc = y - y.mean()
-            o['micro_vpin_trend'] = float(
-                np.linalg.lstsq(xc[:, None], yc, rcond=None)[0][0]
-            )
-        else:
-            o['micro_vpin_trend'] = np.nan
+        o['micro_vpin_trend'] = linear_slope(x, y)
     else:
         o['micro_vpin_trend'] = np.nan
 

@@ -4,6 +4,7 @@
 """
 import numpy as np, pandas as pd, math
 from .hf_common import *
+from .moments import realized_moments
 
 def compute(stock_dir):
     deal = load_deal(stock_dir)
@@ -37,11 +38,8 @@ def compute(stock_dir):
     # RRV [1维]
     o['vol_realized_rrv'] = float((rng**2).sum()) if not rng.empty else np.nan
 
-    # RSkew [1维]
-    o['vol_realized_rskew'] = float(np.sqrt(m)*float((r**3).sum())/(rv**1.5)) if rv > 0 else np.nan
-
-    # RKurt [1维]
-    o['vol_realized_rkurt'] = float(m*float((r**4).sum())/(rv**2)) if rv > 0 else np.nan
+    # RSkew / RKurt [2维]
+    o['vol_realized_rskew'], o['vol_realized_rkurt'] = realized_moments(r, rv)
 
     # 5min/10min/15min RV [3维]
     for freq, name in [(300,'5min'),(600,'10min'),(900,'15min')]:

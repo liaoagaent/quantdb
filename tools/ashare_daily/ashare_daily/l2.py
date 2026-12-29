@@ -143,8 +143,16 @@ def _build_frames(
         u_mask = np.zeros(len(rec), dtype=bool)
     om = new_mask | cancel_mask | u_mask
     side_code = np.where(cancel_mask & (~is_sz), ot, ex)
+    # Keep the feed sequence intact for book replay. Order-flow reductions
+    # use the exchange identifier to break ties at the same millisecond.
+    exchange_ids = (
+        tck["seq"].to_numpy()[om]
+        if is_sz and "seq" in tck
+        else np.maximum(bid[om], sid[om])
+    )
     order = pd.DataFrame({
         "seconds": ts[om],
+        "exch_order_id": exchange_ids,
         "price": price[om],
         "volume": vol[om],
         "order_type": np.where(new_mask[om], "A", np.where(cancel_mask[om], "D", "U")),

@@ -163,8 +163,30 @@ python tools/ashare_daily/fetch_fin_announcements.py --provider tushare_api \
 默认输入为逐笔和十档快照。股数恢复需要同日委托、成交、撤单及快照总量，
 缺少委买卖总量的竞价快照若与估计时刻不符，仅在前后 100 毫秒内符合累计成交量、
 买卖两侧手数且股数解唯一时恢复零股。无法验证时保留原手数换算值。Wind CSV 入口直接用其股数。
-三条入口共用相关系数、协方差和盘口斜率的计算顺序。
-冲击弹性拟合优先使用 SciPy 的 `gelsd`，缺少 SciPy 时回退到 NumPy，尾数可能不同。
+三条入口共用相关系数、协方差、盘口斜率和线性拟合的计算顺序。
+委托流因子按毫秒和交易所委托号的十进制文本稳定排序，原始事件顺序仍供盘口回放使用。
+Wind 文件同时缺少午休心跳且延伸到 15:01:30 之后时才重建快照网格。
+其余 Wind 导出保留原始行，同一时间戳的多行也保留。
+
+要复现 12 月 21、22 日的 Wind 逐值结果，使用 Windows x64、Python 3.11.9、
+NumPy 1.26.4、pandas 3.0.6、SciPy 1.17.1（OpenBLAS 0.3.30 Haswell）。
+回归用 SciPy 的 Householder 反射和 2×2 SVD，反射更新逐项融合乘加。
+偏度与峰度用系统目录内 VC++ 2013 运行库 `msvcr120.dll` 的标量幂函数。
+缺少 SciPy 时拟合回退到 NumPy，缺少该运行库时幂函数回退到系统数学库和 NumPy。
+更换平台、BLAS 或使用回退路径后应重新逐值核对。复核不依赖额外下载的 BLAS 动态库。
+
+完整 Wind 导出的 `--wind-root` 指向直接包含股票目录的那一层。以下只写核对报告。
+
+```powershell
+$env:PYTHONPATH = 'tools/ashare_daily;.'
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:OMP_NUM_THREADS = '1'
+foreach ($day in '20261221', '20261222') {
+    .venv/Scripts/python.exe tools/ashare_daily/audit_l1_l2.py --dates $day --workers 9 `
+        --wind-root "D:/BaiduNetdiskDownload/$day/$day" --report "temp/wind_$day.tsv"
+    if ($LASTEXITCODE -ne 0) { throw "Wind 逐值复核未通过 $day" }
+}
+```
 
 长序列的融合乘加可直接用 Python。若机器有 Rust 编译器，可在本机执行以下
 PowerShell 命令加速。动态库仅适用于当前平台和 CPU，不随仓库分发。

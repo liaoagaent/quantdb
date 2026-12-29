@@ -4,20 +4,7 @@
 """
 import numpy as np, pandas as pd
 from .hf_common import *
-from .moments import covariance
-
-
-def _impact_slope(ln_vol, abs_dprice):
-    """Scale the design matrix before fitting the impact regression."""
-    try:
-        from scipy.linalg import lstsq
-    except ImportError:
-        return float(np.polyfit(ln_vol, abs_dprice, 1)[0])
-    lhs = np.vander(ln_vol, 2)
-    scale = np.sqrt((lhs * lhs).sum(axis=0))
-    lhs /= scale
-    coef = lstsq(lhs, abs_dprice, lapack_driver="gelsd")[0]
-    return float(coef[0] / scale[0])
+from .moments import covariance, linear_slope
 
 def compute(stock_dir):
     deal = load_deal(stock_dir)
@@ -107,7 +94,7 @@ def compute(stock_dir):
     if len(dprice) >= 10:
         ln_vol = np.log(vols[:-1] + 1)
         if np.var(ln_vol) > 0:
-            o['micro_impact_elasticity'] = _impact_slope(ln_vol, np.abs(dprice))
+            o['micro_impact_elasticity'] = linear_slope(ln_vol, np.abs(dprice))
         else:
             o['micro_impact_elasticity'] = np.nan
     else:
