@@ -1,0 +1,93 @@
+{
+  "day": "20261225",
+  "reference_sha256": "c2f76f3c5d6df0f5ad3f35f63e8028ddea2016a099bde227a52a60d9f1058a73",
+  "power_runtime": "ucrtbase-10.0.22621.5040-x64-fma3",
+  "stocks": 5217,
+  "evaluated": 5217,
+  "changed_symbols": 436,
+  "after_one_sided_null": 0,
+  "after_signed_zero_diff": 0,
+  "after_dtype_diff": 0,
+  "after": 0,
+  "added": 65,
+  "removed": 371,
+  "reported_removed": 93,
+  "columns": 211,
+  "exact": 211,
+  "cells": 1100787,
+  "plan": {
+    "days": [
+      "20261218",
+      "20261221",
+      "20261222",
+      "20261223",
+      "20261224",
+      "20261225"
+    ],
+    "peers": 5217,
+    "lunch": {
+      "sz_1253": [
+        1000,
+        1194
+      ],
+      "sh_1255": null,
+      "sz_1255": [
+        0,
+        594
+      ],
+      "edge_1255": [
+        0,
+        594
+      ],
+      "prior_1255": [
+        475,
+        904
+      ]
+    },
+    "wait": {
+      "stability": [
+        -9201,
+        -8365
+      ],
+      "history": [
+        -9486,
+        -8825
+      ]
+    },
+    "early_close": false,
+    "candidates": 441,
+    "weight_windows": {
+      "core": [
+        -9513,
+        -8513
+      ],
+      "wait_tail": [
+        -10365,
+        -8365
+      ],
+      "sh_wait": [
+        -10281,
+        -8031
+      ],
+      "sh_prior": [
+        475,
+        904
+      ],
+      "sh_sparse": [
+        689,
+        7689
+      ],
+      "sh_median": [
+        -10460,
+        -8460
+      ]
+    },
+    "channel_close": 5,
+    "early_gap": 0,
+    "late_close": false
+  },
+  "scope": "full_market_TDX_L2",
+  "clock_sha256": "7b8eb476d25019e1868d7eeab448c52857e88421ca5a18d242717e3016ab2872",
+  "wind_clock_matches": 5173,
+  "wind_clock_differences": 44
+}

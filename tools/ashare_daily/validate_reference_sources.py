@@ -128,10 +128,34 @@ def _compare_index_weights(src_root: Path, official_root: Path) -> dict:
         src = pd.read_parquet(sp) if sp.is_file() else pd.DataFrame(
             columns=["Symbol", "Weight", "IndexCode"]
         )
-        m = ref.merge(src, on=["Symbol", "IndexCode"], how="outer", suffixes=("_o", "_s"))
+        # Dated histories repeat each constituent for thousands of sessions.
+        # A symbol-only merge creates a Cartesian product across all dates.
+        keys = ["Symbol", "IndexCode"]
+        dated = "Enddt" in ref and "Enddt" in src
+        if dated:
+            keys.append("Enddt")
+            if len(src):
+                dates = src["Enddt"]
+                ref = ref.loc[ref["Enddt"].between(dates.min(), dates.max())]
+        else:
+            # A legacy three-column snapshot has no trustworthy effective date.
+            if "Enddt" in ref:
+                ref = ref.loc[ref["Enddt"] == ref["Enddt"].max()]
+            if "Enddt" in src:
+                src = src.loc[src["Enddt"] == src["Enddt"].max()]
+        m = ref.merge(
+            src, on=keys, how="outer", suffixes=("_o", "_s"), validate="one_to_one"
+        )
         both = m[m["Weight_o"].notna() & m["Weight_s"].notna()]
         diff = (both["Weight_o"] - both["Weight_s"]).abs()
+        mismatched = pd.Series(False, index=both.index)
+        for col in ("Name", "IndexName"):
+            if f"{col}_o" in both and f"{col}_s" in both:
+                x, y = both[f"{col}_o"], both[f"{col}_s"]
+                mismatched |= ~(x.eq(y).fillna(False) | (x.isna() & y.isna()))
         out[idx] = {
+            "date_matched": dated,
+            "name_mismatch": int(mismatched.sum()) if dated else None,
             "src_rows": int(len(src)),
             "ref_rows": int(len(ref)),
             "overlap": int(both.shape[0]),
@@ -203,11 +227,18 @@ def main() -> int:
         lines.append(
             f"| {typ} | {val['src_rows']} | {val['ref_rows']} | {val['overlap']} |"
         )
-    lines += ["", "## index_weights", "", "| 指数 | src | ref | 重合 | maxdiff | exact Ratio |", "|---|---:|---:|---:|---:|---:|"]
+    lines += [
+        "",
+        "## index_weights",
+        "",
+        "| 指数 | 按日期匹配 | src | ref | 重合 | 名称差异 | 最大权重差 | 权重匹配率 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
     for idx, val in results["index_weights"].items():
         lines.append(
-            f"| {idx} | {val['src_rows']} | {val['ref_rows']} | {val['overlap']} | "
-            f"{val['max_abs_diff']} | {val['exact_ratio']} |"
+            f"| {idx} | {'是' if val['date_matched'] else '无日期快照'} | "
+            f"{val['src_rows']} | {val['ref_rows']} | {val['overlap']} | "
+            f"{val['name_mismatch']} | {val['max_abs_diff']} | {val['exact_ratio']} |"
         )
     etf_summary = results["etf_adjust_factors"]["summary"]
     lines += [

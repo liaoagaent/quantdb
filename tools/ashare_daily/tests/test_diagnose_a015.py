@@ -13,6 +13,32 @@ import diagnose_a015 as diag
 import validate_a015_history as history
 
 
+def test_diagnostic_uses_daily_pool_unless_legacy_mask_requested(tmp_path):
+    dates = np.array(["20260901", "20260902", "20260903", "20260904", "20261202"])
+    prices = np.array([[2.0, 1.0, 3.0, 4.0]] * 5)
+    prices[2:, :2] = np.nan
+    prices[3:, 2] = np.nan
+    panel = tmp_path / "panel.npz"
+    np.savez(
+        panel,
+        dates=dates,
+        symbols=["600001.SH", "920001.BJ", "000001.SZ", "000002.SZ"],
+        W_close=prices,
+        W_high=prices,
+        W_low=prices,
+        W_volume=prices,
+    )
+    _, _, x, y, *_ = diag.read_inputs(panel, diag.fd.HISTORY_DAYS)
+    np.testing.assert_equal(x[0], [0.5, 0.25, 0.75, 1])
+    np.testing.assert_equal(x, y)
+    _, _, x, y, *_ = diag.read_inputs(
+        panel, diag.fd.HISTORY_DAYS, legacy_active_mask=True
+    )
+    # The third symbol last quoted on the inclusive 90-day boundary.
+    np.testing.assert_equal(x[0], [np.nan, np.nan, 0.5, 1])
+    np.testing.assert_equal(y[0], [1 / 3, np.nan, 2 / 3, 1])
+
+
 def test_rank_recovery_keeps_midpoints_and_changing_universe():
     pct = np.array([[0.75, 0.75, np.nan], [1 / 3, 2 / 3, 1.0]])
     assert diag.integer_ranks(pct) == [[9, 9, None], [4, 8, 12]]

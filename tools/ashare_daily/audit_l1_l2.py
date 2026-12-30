@@ -8,8 +8,10 @@ import json
 import sys
 import warnings
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from ashare_daily import l2, wind_io
@@ -27,25 +29,34 @@ def compare(actual: pd.DataFrame, expected: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Different symbol or column sets/order")
     nulls = actual.isna() != expected.isna()
     diff = nulls | (actual.ne(expected).fillna(False) & expected.notna())
-    delta = (actual.astype(float) - expected.astype(float)).abs()
+    left, right = actual.astype(float), expected.astype(float)
+    delta = (left - right).abs()
+    # IEEE signed zeros compare equal, but can change a replay digest.
+    signed_zeros = left.eq(0) & right.eq(0) & (np.signbit(left) != np.signbit(right))
     return pd.DataFrame(
         {
             "rows": len(expected),
             "different": diff.sum(),
             "one_sided_null": nulls.sum(),
+            "signed_zero_diff": signed_zeros.sum(),
             "abs_gt_1e-9": (delta > 1e-9).sum(),
             "max_abs": delta.max(),
             "dtype_diff": actual.dtypes != expected.dtypes,
+            "example_symbols": {
+                c: ",".join(map(str, diff.index[diff[c]][:3])) for c in diff
+            },
         }
     )
 
 
-def _replay(task):
+def _replay(task, *, wind_gap_minute=None):
     date, symbol, raw, wind, gap = task
     if wind:
         folder = wind / symbol
         deal = wind_io.load_deal(folder)
-        snap = wind_io.load_snapshot(folder, deal=deal, auction_gap_ms=gap)
+        snap = wind_io.load_snapshot(
+            folder, deal=deal, auction_gap_ms=gap, wind_gap_minute=wind_gap_minute
+        )
         order = wind_io.load_order(folder)
         if snap.empty or deal.empty or order.empty:
             raise ValueError(f"{symbol} missing Wind input")
@@ -100,7 +111,17 @@ def _read_reference(path: Path) -> pd.DataFrame:
 
 
 def audit(
-    root, date, raw, wind, workers, stride, merge_only, *, gap=None, symbols=None
+    root,
+    date,
+    raw,
+    wind,
+    workers,
+    stride,
+    merge_only,
+    *,
+    gap=None,
+    symbols=None,
+    wind_gap_minute=None,
 ):
     ref = _read_reference(partition_path(root, "6_ml_datasets/l1_l2_factors", date))
     if ref.empty or list(ref) != L1_L2_COLUMNS:
@@ -125,8 +146,9 @@ def audit(
         target = sample[l2.L2_COLUMNS]
         tasks = [(date, s, raw, wind, gap) for s in target.index]
         records = []
+        replay = partial(_replay, wind_gap_minute=wind_gap_minute)
         with ProcessPoolExecutor(workers) as pool:
-            for i, row in enumerate(pool.map(_replay, tasks), 1):
+            for i, row in enumerate(pool.map(replay, tasks), 1):
                 records.append(row)
                 if i % 500 == 0:
                     print(f"{date} {i}/{len(tasks)}", file=sys.stderr, flush=True)
@@ -135,7 +157,9 @@ def audit(
         stats = compare(computed, target).assign(source="wind" if wind else "img")
         result = pd.concat([result, stats])
     return result.assign(
-        date=date, auction_gap_ms="" if gap is None else f"{gap[0]}-{gap[1]}"
+        date=date,
+        auction_gap_ms="" if gap is None else f"{gap[0]}-{gap[1]}",
+        wind_gap_minute="" if wind_gap_minute is None else wind_gap_minute,
     )
 
 
@@ -178,10 +202,18 @@ def main():
         metavar=("START", "END"),
         help="Single-session static repeat gap in milliseconds within a minute",
     )
+    ap.add_argument(
+        "--wind-gap-minute",
+        type=int,
+        choices=range(26, 30),
+        help="Audit a single legacy Wind 09:mm gap at this minute (research only)",
+    )
     ap.add_argument("--report", type=Path, help="Optional per-field TSV")
     args = ap.parse_args()
     dates = args.dates.split(",")
     gap = tuple(args.auction_gap_ms) if args.auction_gap_ms else None
+    if args.wind_gap_minute is not None and (not args.wind_root or not gap):
+        ap.error("--wind-gap-minute requires --wind-root and --auction-gap-ms")
     if gap and (
         args.merge_only or len(dates) != 1 or not 0 <= gap[0] < gap[1] <= 60000
     ):
@@ -210,6 +242,7 @@ def main():
             args.stride,
             args.merge_only,
             gap=gap,
+            wind_gap_minute=args.wind_gap_minute,
             symbols=symbols,
         )
         for d in dates

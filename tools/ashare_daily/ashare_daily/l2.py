@@ -68,7 +68,7 @@ def _safe_float(v) -> float:
 
 def _build_frames(
     tck: pd.DataFrame, img: pd.DataFrame, symbol: str | None = None, *,
-    overlay=None, auction_gap_ms: tuple[int, int] | None = None,
+    overlay=None, auction_gap_ms: tuple[int, int] | None = None, trace=False,
 ):
     rec = tck["rec_type"].to_numpy()
     ex = tck["exec_type_or_side"].to_numpy()
@@ -78,6 +78,15 @@ def _build_frames(
     bid = tck["buy_order_id"].to_numpy()
     sid = tck["sell_order_id"].to_numpy()
     ts = _time_sec(tck["time_ms"].to_numpy())
+
+    # Never sort raw increments or allow an ambiguous clock into the factor view.
+    header = img.attrs.get("header", {})
+    issues = header.get("source", {}).get("issues", ())
+    if any(r["time_status"] not in {"explicit", "inherited", "regression"}
+           or r.get("non_contiguous") for r in issues):
+        raise ValueError("Invalid .img time sequence, inspect header.source.issues")
+    if any(r.get("invalid_fields") for r in issues):
+        raise ValueError("Invalid .img numeric fields, inspect header.source.issues")
 
     # ---------------- 3-second snapshot frame ----------------
     snap = pd.DataFrame({
@@ -92,16 +101,30 @@ def _build_frames(
     for i in range(1, 11):
         snap[f"ask_price{i}"] = img[f"ask_px_{i}"].to_numpy(dtype=float)
         snap[f"bid_price{i}"] = img[f"bid_px_{i}"].to_numpy(dtype=float)
-        # our .img order-book volumes are in lots; Wind-compatible units are shares
-        snap[f"ask_vol{i}"] = img[f"ask_vol_{i}"].to_numpy(dtype=float) * 100.0
-        snap[f"bid_vol{i}"] = img[f"bid_vol_{i}"].to_numpy(dtype=float) * 100.0
+        for side in ("bid", "ask"):
+            col = f"{side}_vol{i}"
+            shares = f"{side}_shares_{i}"
+            if shares in img:
+                exact = img[f"{side}_shares_valid_{i}"].to_numpy(dtype=bool)
+                if (img[shares].to_numpy()[exact] > 2**53 - 1).any():
+                    raise ValueError(f"{shares} exceeds exact float64 share range")
+                volumes = img[shares].to_numpy(dtype=float, copy=True)
+                volumes[~exact] = img[f"{side}_vol_{i}"].to_numpy()[~exact] * 100.0
+                snap[col] = volumes
+            else:
+                snap[col] = img[f"{side}_vol_{i}"].to_numpy(dtype=float) * 100.0
     updates = [] if StockCodeUtil.exchange(symbol or "") == "SZ" else None
     offset = recover_shares(snap, tck, img, ts, sz_updates=updates)
+    # Keep intermediate states during replay. Only real, final updates may be overlaid.
     snap = snap.drop_duplicates("seconds", keep="last")
+    if overlay is not None:
+        snap = overlay(snap.copy(), img.iloc[snap.index])
+    if trace:
+        snap["_row_source"] = "reported"
+        for update in updates or ():
+            update["_row_source"] = "replayed"
     if updates:
         snap = pd.concat([snap, pd.DataFrame(updates)], ignore_index=True).sort_values("seconds")
-    if overlay is not None:
-        snap = overlay(snap.copy())
     snap = prepare_snapshot_frame(
         snap, symbol, offset_ms=offset, auction_gap_ms=auction_gap_ms
     )
@@ -111,6 +134,9 @@ def _build_frames(
         snap["volume"] = np.clip(inc, 0.0, None)
     else:
         snap["volume"] = np.array([], dtype=float)
+
+    if trace:
+        snap.attrs["tdx_offset_ms"] = int(offset) if offset is not None else None
 
     # ---------------- trade/deal frame ----------------
     is_trade = (rec == 1) & (~np.isin(ex, [67, 80]))
@@ -225,8 +251,11 @@ def load_raw_for_symbol(raw_root: Path, date_str: str, symbol: str) -> tuple[pd.
     from .l2_io import read_img, read_tck
 
     dt_dir = Path(raw_root) / f"dt={date_str}"
-    _, tck = read_tck(dt_dir / "tck" / f"{symbol}.bin.gz")
-    _, img = read_img(dt_dir / "img" / f"{symbol}.bin.gz")
+    ht, tck = read_tck(dt_dir / "tck" / f"{symbol}.bin.gz")
+    hi, img = read_img(dt_dir / "img" / f"{symbol}.bin.gz")
+    if any(str(h["date"]) != date_str or h["symbol"] != symbol for h in (ht, hi)):
+        raise ValueError(f"{date_str} {symbol}: raw input mismatch")
+    tck.attrs["header"] = ht
     return tck, img
 
 

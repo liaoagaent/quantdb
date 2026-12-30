@@ -16,6 +16,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .fin_schema import is_a_share
+from .instrument_snapshot import instrument_asof, with_frozen_industry
+
 from .common import (
     atomic_write_parquet,
     data_dir,
@@ -101,10 +104,12 @@ def _round_dt(target_date: str) -> str:
     return str(target_date).replace("-", "")[:8]
 
 
-def ensure_adjusted_daily(root: Path, date_str: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+def ensure_adjusted_daily(
+    root: Path, date_str: str, *, gbbq_path: str | Path | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build target-date daily_forward / daily_backward rows from daily_unadjusted.
 
-    Uses prior official backward/forward/unadjusted partitions to recover each
+    Uses prior official backward/unadjusted partitions to recover each
     symbol's multiplicative adjustment ratio; for the current date:
       backward[t] = unadjusted[t] * (backward/prev unadjusted ratio)
       forward[t]  = unadjusted[t] (latest anchor)
@@ -116,8 +121,11 @@ def ensure_adjusted_daily(root: Path, date_str: str) -> tuple[pd.DataFrame, pd.D
     if not u_path.is_file():
         raise FileNotFoundError(f"missing target daily_unadjusted: {u_path}")
     u = pd.read_parquet(u_path)
-    universe = set(universe_symbols(root, date_str))
-    u = u[u["symbol"].isin(universe)].copy()
+    # Yesterday's forward file excludes IPOs. The current raw bar determines
+    # membership, with exchange-aware filtering for older mixed TDX files.
+    u = u[u["symbol"].map(is_a_share)].copy()
+    if u.empty or u["symbol"].duplicated().any():
+        raise ValueError(f"empty or duplicate stock bars: {u_path}")
     u["time"] = pd.to_datetime(date_str)
     u = u[["symbol", "time", "open", "high", "low", "close", "volume", "amount"]]
     u = u.sort_values("symbol").reset_index(drop=True)
@@ -136,10 +144,9 @@ def ensure_adjusted_daily(root: Path, date_str: str) -> tuple[pd.DataFrame, pd.D
             u_prev = pd.read_parquet(pu, columns=["symbol", "close"])
             m = b_prev.merge(u_prev, on="symbol", suffixes=("_b", "_u"))
             m = m[m["close_u"] > 0]
-            factor_map = dict(zip(m["symbol"], m["close_b"] / m["close_u"]))
-    # fallback latest unadjusted date if mismatch
-    if not factor_map and prev_dates_u:
-        pass
+            factor_map = dict(zip(m["symbol"], m["close_b"] / m["close_u"], strict=True))
+    if prev_dates_b and not factor_map:
+        raise ValueError(f"missing prior adjustment inputs for {prev_dates_b[-1]}")
     # Ex-dividend events on the target date change the cumulative qfq ratio.
     # Use the updated local dividend_factors (TDX gbbq) only for symbols with
     # an event dated today; all other symbols keep the prior ratio.
@@ -147,7 +154,7 @@ def ensure_adjusted_daily(root: Path, date_str: str) -> tuple[pd.DataFrame, pd.D
         from .reference_update import _load_gbbq_dividend_cached
         from .tdx_dividend import DEFAULT_GBBQ_PATH
 
-        events = _load_gbbq_dividend_cached(DEFAULT_GBBQ_PATH)
+        events = _load_gbbq_dividend_cached(gbbq_path or DEFAULT_GBBQ_PATH)
         if len(events):
             event_syms = set(
                 events.loc[
@@ -157,16 +164,25 @@ def ensure_adjusted_daily(root: Path, date_str: str) -> tuple[pd.DataFrame, pd.D
             div_base = root / "3_financial_data" / "dividend_factors"
             for sym in event_syms:
                 dpath = div_base / f"{sym}.parquet"
+                if not dpath.is_file() and gbbq_path and sym in factor_map:
+                    raise ValueError(f"{date_str}: missing dividend factor for {sym}")
                 if not dpath.is_file():
                     continue
                 div = pd.read_parquet(dpath, columns=["time", "adj_factor"])
-                div = div[pd.to_datetime(div["time"]) <= target_time]
+                div = div[pd.to_datetime(div["time"]) == target_time]
+                if gbbq_path and sym in factor_map and (
+                    div.empty or not np.isfinite(div["adj_factor"]).all()
+                    or not div["adj_factor"].gt(0).all()
+                ):
+                    raise ValueError(f"{date_str}: invalid dividend factor for {sym}")
                 if not len(div):
                     continue
                 last_factor = div.sort_values("time")["adj_factor"].dropna()
                 if len(last_factor) and np.isfinite(float(last_factor.iloc[-1])):
                     factor_map[sym] = float(last_factor.iloc[-1])
     except Exception as exc:  # noqa: BLE001
+        if gbbq_path:
+            raise
         log.debug("ex-dividend factor lookup skipped: %s", exc)
     fac = u["symbol"].map(factor_map).astype(float)
     # symbols without prior factor default 1.0 (no adjustment events)
@@ -236,7 +252,7 @@ def compute_technical(
     )
     c = mats["close"].astype(float)
     h = mats["high"].astype(float)
-    l = mats["low"].astype(float)
+    low = mats["low"].astype(float)
     v = mats["volume"].astype(float)
     a = mats["amount"].astype(float)
     if target_time not in c.index:
@@ -258,7 +274,7 @@ def compute_technical(
         rsi = 100.0 - 100.0 / (1.0 + rs)
         rsi = rsi.mask((al == 0) & (ag > 0), 100.0)
         out[f"rsi_{n}"] = rsi.loc[target_time]
-    low9 = l.rolling(9).min()
+    low9 = low.rolling(9).min()
     high9 = h.rolling(9).max()
     rng = (high9 - low9).replace(0, np.nan)
     rsv = (c - low9) / rng * 100.0
@@ -279,7 +295,7 @@ def compute_technical(
     out["vol_std_60"] = r.rolling(60).std().loc[target_time]
     prev = c.shift(1)
     tr = pd.DataFrame(
-        np.maximum(np.maximum((h - l).to_numpy(), (h - prev).abs().to_numpy()), (l - prev).abs().to_numpy()),
+        np.maximum(np.maximum((h - low).to_numpy(), (h - prev).abs().to_numpy()), (low - prev).abs().to_numpy()),
         index=c.index,
         columns=c.columns,
     )
@@ -349,25 +365,25 @@ def compute_market_sentiment(
     )
     o = mats["open"].astype(float)
     h = mats["high"].astype(float)
-    l = mats["low"].astype(float)
+    low = mats["low"].astype(float)
     c = mats["close"].astype(float)
     v = mats["volume"].astype(float)
     a = mats["amount"].astype(float)
     if target_time not in c.index:
         return pd.DataFrame(columns=SENTIMENT_COLUMNS)
-    hl = (h - l).replace(0, np.nan)
+    hl = (h - low).replace(0, np.nan)
     out: dict[str, pd.Series] = {}
     out["close"] = c.loc[target_time]
-    out["price_range"] = ((h - l) / c).loc[target_time]
+    out["price_range"] = ((h - low) / c).loc[target_time]
     # vectorized upper/lower shadows
     out["upper_shadow"] = ((h - np.maximum(o, c)) / c).loc[target_time]
-    out["lower_shadow"] = ((np.minimum(o, c) - l) / c).loc[target_time]
+    out["lower_shadow"] = ((np.minimum(o, c) - low) / c).loc[target_time]
     out["body_ratio"] = ((c - o).abs() / hl).loc[target_time]
     out["amount_per_trade"] = (a * 10000.0 / v.replace(0, np.nan)).loc[target_time]
     out["liquidity_score"] = (v / v.rolling(20).mean()).loc[target_time]
     out["intraday_vol"] = out["price_range"]
     out["gap_up_down"] = (o / c.shift(1) - 1.0).loc[target_time]
-    out["buy_pressure"] = ((c - l) / hl).loc[target_time]
+    out["buy_pressure"] = ((c - low) / hl).loc[target_time]
     out["sell_pressure"] = ((h - c) / hl).loc[target_time]
     out["momentum_1d"] = (c.pct_change() * 100.0).loc[target_time]
     out["momentum_3d"] = ((c / c.shift(3) - 1.0) * 100.0).loc[target_time]
@@ -442,8 +458,8 @@ def compute_features_daily(
 ) -> pd.DataFrame:
     target_date = _round_dt(target_date)
     if instrument_detail is None:
-        p = root / "2_base_sector" / "instrument_detail" / "instrument_list.parquet"
-        instrument_detail = pd.read_parquet(p)
+        instrument_detail = instrument_asof(root, target_date)
+    instrument_detail = with_frozen_industry(instrument_detail, root, target_date)
     if prev_features is None:
         rel_f = "6_ml_datasets/features_daily"
         dates = [d for d in list_partition_dates(root, rel_f) if d < target_date]
@@ -533,12 +549,7 @@ def compute_features_daily(
         prev = prev_features.drop_duplicates("symbol").set_index("symbol")
         for c in carry_cols:
             if c in prev.columns:
-                prev_vals = prev[c]
-                cur_vals = merged["symbol"].map(prev_vals)
-                if c in merged.columns:
-                    merged[c] = prev_vals.reindex(merged["symbol"]).to_numpy()
-                else:
-                    merged[c] = prev_vals.reindex(merged["symbol"]).to_numpy()
+                merged[c] = prev[c].reindex(merged["symbol"]).to_numpy()
     for fc in ("ever_zt_count", "year_zt_days"):
         if fc in merged.columns:
             merged[fc] = pd.to_numeric(merged[fc], errors="coerce")

@@ -41,7 +41,7 @@ def _read_day_file(path: Path) -> pd.DataFrame:
     frame = pd.DataFrame(
         {
             "date": arr["date"].astype(str),
-            "close": arr["close"].astype(float) / 100.0,
+            "close": arr["close"].astype(float) / 1000.0,
         }
     )
     return frame
@@ -116,12 +116,14 @@ def build_etf_factor_frame(
     end_date: str,
     tushare_root: Path,
 ) -> pd.DataFrame:
-    day_df = day_df[day_df["date"] >= "20160104"].reset_index(drop=True)
+    day_df = day_df[day_df["date"].between("20160104", end_date)].reset_index(
+        drop=True
+    )
     if day_df.empty:
         return pd.DataFrame(columns=dataset_columns("etf_adjust_factors"))
     last_date = str(day_df["date"].iloc[-1])
     dates = day_df["date"].tolist()
-    closes = dict(zip(day_df["date"], day_df["close"].astype(float)))
+    closes = dict(zip(day_df["date"], day_df["close"].astype(float), strict=True))
     # ETF day files can lag the reference snapshot by one trading day.
     if last_date < end_date and (
         pd.Timestamp(end_date) - pd.Timestamp(last_date)
@@ -162,7 +164,8 @@ def build_etf_factor_frame(
         stock_bonus = 0.0
         if ds in events:
             ev = events[ds]
-            d = float(ev["interest"])
+            # The event table is per ten units. ETF bars are per unit.
+            d = float(ev["interest"]) / 10.0
             s = float(ev["stock_bonus"]) if ev["has11"] else 1.0
             if ev["has1"] and ev["has11"]:
                 typ = "1+11"
@@ -177,7 +180,7 @@ def build_etf_factor_frame(
                 typ = "1"
                 if prev_close and prev_close > 0:
                     factor = factor * prev_close / (prev_close - d)
-            interest = d
+            interest = float(ev["interest"])
             stock_bonus = float(ev["stock_bonus"])
         rows.append(
             {

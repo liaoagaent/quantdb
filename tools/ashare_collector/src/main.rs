@@ -32,7 +32,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use eltdx_l2::{HishfConfig, HishfImgSnapshot, HishfSession, HishfTckRecord, L2Credentials};
+use eltdx_l2::{
+    audit_hishf_img_file, parse_hishf_tck_file, HishfConfig, HishfImgSnapshot, HishfKind,
+    HishfSession, HishfTckRecord, L2Credentials,
+};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde_json::{json, Value};
@@ -72,6 +75,11 @@ const IMG_COLUMNS: &[(&str, &str)] = &[
     ("ask_px[10]", "f8"),
     ("bid_vol[10]", "u8"),
     ("ask_vol[10]", "u8"),
+    ("bid_shares[10]", "u8"),
+    ("ask_shares[10]", "u8"),
+    ("bid_shares_valid[10]", "u1"),
+    ("ask_shares_valid[10]", "u1"),
+    ("totals_valid[4]", "u1"),
 ];
 
 fn print_usage() {
@@ -79,6 +87,7 @@ fn print_usage() {
         r#"ashare-collector - A-share L2 raw data collector (Rust)
 
 Subcommands:
+  replay  replay YYYYMMDD SYMBOL FILE.img|FILE.tck OUT_ROOT (offline, no overwrite)
   l2      Collect .tck (逐笔成交/委托/撤单) and .img (3秒十档快照) raw data
 
 l2 options:
@@ -153,7 +162,13 @@ fn parse_date(raw: &str) -> AnyResult<u32> {
     let month = (value / 100) % 100;
     let day = value % 100;
     let year = value / 10_000;
-    if !(1990..=2100).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let max_day = match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1990..=2100).contains(&year) || !(1..=12).contains(&month) || !(1..=max_day).contains(&day) {
         return Err(format!("invalid --date {raw:?}").into());
     }
     Ok(value)
@@ -390,9 +405,17 @@ fn write_header<W: Write>(
     symbol: &str,
     records: usize,
     columns: &[(&str, &str)],
+    source: &Value,
 ) -> AnyResult<()> {
     let header = json!({
-        "version": 1,
+        "version": if kind == "img" { 2 } else { 1 },
+        "collector_version": env!("CARGO_PKG_VERSION"),
+        "source": source,
+        "units": if kind == "img" {
+            json!({"bid_vol": "lots", "ask_vol": "lots", "bid_shares": "shares", "ask_shares": "shares"})
+        } else {
+            json!({"volume_shares": "shares"})
+        },
         "kind": kind,
         "date": date,
         "symbol": symbol,
@@ -437,14 +460,14 @@ fn write_u8<W: Write>(w: &mut W, values: impl Iterator<Item = u8>) -> AnyResult<
     Ok(())
 }
 
-fn write_tck(path: &Path, date: u32, symbol: &str, records: &[HishfTckRecord]) -> AnyResult<u64> {
+fn write_tck(path: &Path, date: u32, symbol: &str, records: &[HishfTckRecord], source: &Value) -> AnyResult<u64> {
     let tmp = path.with_file_name(format!(
         "{}.tmp",
         path.file_name().and_then(|s| s.to_str()).unwrap_or("tck")
     ));
     let out = File::create(&tmp)?;
     let mut gz = GzEncoder::new(out, Compression::fast());
-    write_header(&mut gz, "tck", date, symbol, records.len(), TCK_COLUMNS)?;
+    write_header(&mut gz, "tck", date, symbol, records.len(), TCK_COLUMNS, source)?;
     write_u16(&mut gz, records.iter().map(|r| r.rec_type))?;
     write_u32(&mut gz, records.iter().map(|r| r.time_ms))?;
     write_f64(&mut gz, records.iter().map(|r| r.price))?;
@@ -480,14 +503,14 @@ fn snapshot_levels(s: &HishfImgSnapshot) -> ([f64; 10], [f64; 10], [u64; 10], [u
     (bid_px, ask_px, bid_vol, ask_vol)
 }
 
-fn write_img(path: &Path, date: u32, symbol: &str, snapshots: &[HishfImgSnapshot]) -> AnyResult<u64> {
+fn write_img(path: &Path, date: u32, symbol: &str, snapshots: &[HishfImgSnapshot], source: &Value) -> AnyResult<u64> {
     let tmp = path.with_file_name(format!(
         "{}.tmp",
         path.file_name().and_then(|s| s.to_str()).unwrap_or("img")
     ));
     let out = File::create(&tmp)?;
     let mut gz = GzEncoder::new(out, Compression::fast());
-    write_header(&mut gz, "img", date, symbol, snapshots.len(), IMG_COLUMNS)?;
+    write_header(&mut gz, "img", date, symbol, snapshots.len(), IMG_COLUMNS, source)?;
     write_u32(&mut gz, snapshots.iter().map(|s| s.time_ms))?;
     write_f64(&mut gz, snapshots.iter().map(|s| s.pre_close))?;
     write_f64(&mut gz, snapshots.iter().map(|s| s.open))?;
@@ -519,6 +542,11 @@ fn write_img(path: &Path, date: u32, symbol: &str, snapshots: &[HishfImgSnapshot
     write_f64(&mut gz, all_ask_px.into_iter())?;
     write_u64(&mut gz, all_bid_vol.into_iter())?;
     write_u64(&mut gz, all_ask_vol.into_iter())?;
+    write_u64(&mut gz, snapshots.iter().flat_map(|s| s.bid_shares))?;
+    write_u64(&mut gz, snapshots.iter().flat_map(|s| s.ask_shares))?;
+    write_u8(&mut gz, snapshots.iter().flat_map(|s| s.bid_shares_valid).map(u8::from))?;
+    write_u8(&mut gz, snapshots.iter().flat_map(|s| s.ask_shares_valid).map(u8::from))?;
+    write_u8(&mut gz, snapshots.iter().flat_map(|s| s.totals_valid).map(u8::from))?;
     gz.flush()?;
     let mut out = gz.finish()?;
     out.flush()?;
@@ -541,76 +569,81 @@ struct KindOutcome {
     error: Option<String>,
 }
 
-async fn fetch_tck(
+async fn fetch_file(
     session: &mut Option<HishfSession>,
     config: &HishfConfig,
     sym: &Symbol,
     date: u32,
+    kind: HishfKind,
     retries: usize,
-) -> Result<Vec<HishfTckRecord>, String> {
+) -> Result<(Value, Vec<u8>), String> {
     let mut last_err = String::new();
     for attempt in 0..=retries {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(300 * attempt as u64)).await;
+        }
         if session.is_none() {
             match HishfSession::connect(config.clone()).await {
                 Ok(s) => *session = Some(s),
                 Err(e) => {
                     last_err = format!("connect: {e}");
-                    if attempt < retries {
-                        tokio::time::sleep(Duration::from_millis(300 * (attempt as u64 + 1))).await;
-                    }
                     continue;
                 }
             }
         }
         let conn = session.as_mut().expect("session checked");
-        match conn.tck_raw(&sym.code8, date).await {
-            Ok(records) => return Ok(records),
+        match conn.download_raw(&sym.code8, date, kind).await {
+            Ok((meta, raw)) => {
+                let source = json!({"size": meta.size, "declared_md5": meta.md5});
+                return Ok((source, raw));
+            }
             Err(e) => {
-                last_err = format!("tck_raw: {e}");
-                *session = None;
-                if attempt < retries {
-                    tokio::time::sleep(Duration::from_millis(300 * (attempt as u64 + 1))).await;
+                if matches!(&e, eltdx_l2::L2Error::Config(msg) if msg.starts_with("服务器无历史文件")) {
+                    return Err(format!("missing: {e}"));
                 }
+                last_err = format!("download: {e}");
+                *session = None;
             }
         }
     }
     Err(last_err)
 }
 
-async fn fetch_img(
-    session: &mut Option<HishfSession>,
-    config: &HishfConfig,
-    sym: &Symbol,
-    date: u32,
-    retries: usize,
-) -> Result<Vec<HishfImgSnapshot>, String> {
-    let mut last_err = String::new();
-    for attempt in 0..=retries {
-        if session.is_none() {
-            match HishfSession::connect(config.clone()).await {
-                Ok(s) => *session = Some(s),
-                Err(e) => {
-                    last_err = format!("connect: {e}");
-                    if attempt < retries {
-                        tokio::time::sleep(Duration::from_millis(300 * (attempt as u64 + 1))).await;
-                    }
-                    continue;
-                }
-            }
+fn decode_and_write(
+    path: &Path, date: u32, sym: &Symbol, kind: Kind, raw: &[u8], mut source: Value,
+) -> AnyResult<KindOutcome> {
+    let (n, bytes, no_trades) = match kind {
+        Kind::Tck => {
+            let records = parse_hishf_tck_file(raw)?;
+            let trades = records.iter().filter(|r| r.rec_type == 1 && r.exec_type_or_side != b'C').count();
+            source["trade_count"] = json!(trades);
+            let bytes = write_tck(path, date, &sym.symbol, &records, &source)?;
+            (records.len(), bytes, trades == 0)
         }
-        let conn = session.as_mut().expect("session checked");
-        match conn.snapshots(&sym.code8, date).await {
-            Ok(records) => return Ok(records),
-            Err(e) => {
-                last_err = format!("snapshots: {e}");
-                *session = None;
-                if attempt < retries {
-                    tokio::time::sleep(Duration::from_millis(300 * (attempt as u64 + 1))).await;
+        Kind::Img => {
+            let audit = audit_hishf_img_file(raw)?;
+            source["unique_valid_times"] = json!(audit.ranges.len());
+            let mut records = Vec::with_capacity(audit.records.len());
+            let mut issues = Vec::new();
+            for r in audit.records {
+                if !r.snapshot.code.is_empty() && r.snapshot.code != sym.code8[2..] && r.snapshot.code != sym.code8 {
+                    return Err(format!("wrong snapshot symbol: {}", r.snapshot.code).into());
                 }
+                if !matches!(r.time_status, "explicit" | "inherited") || !r.snapshot.invalid_fields.is_empty() {
+                    issues.push(json!({"record_index": r.record_index, "raw_time": r.raw_time,
+                        "time_status": r.time_status, "non_contiguous": r.non_contiguous,
+                        "invalid_fields": r.snapshot.invalid_fields}));
+                }
+                records.push(r.snapshot);
             }
+            source["issues"] = json!(issues);
+            let bytes = write_img(path, date, &sym.symbol, &records, &source)?;
+            (records.len(), bytes, false)
         }
-    }
-    Err(last_err)
+    };
+    let status = if n == 0 { "empty" } else if no_trades { "no_trades" } else { "ok" };
+    let error = (n == 0).then(|| "empty source container".to_string());
+    Ok(KindOutcome { status, records: n as u64, bytes, error })
 }
 
 async fn collect_kind(
@@ -642,56 +675,16 @@ async fn collect_kind(
             };
         }
     }
-    match kind {
-        Kind::Tck => match fetch_tck(session, config, sym, date, retries).await {
-            Ok(records) => {
-                let n = records.len() as u64;
-                match write_tck(&path, date, &sym.symbol, &records) {
-                    Ok(bytes) => KindOutcome {
-                        status: "ok",
-                        records: n,
-                        bytes,
-                        error: None,
-                    },
-                    Err(e) => KindOutcome {
-                        status: "error",
-                        records: n,
-                        bytes: 0,
-                        error: Some(format!("write tck: {e}")),
-                    },
-                }
-            }
-            Err(e) => KindOutcome {
-                status: "error",
-                records: 0,
-                bytes: 0,
-                error: Some(e),
-            },
-        },
-        Kind::Img => match fetch_img(session, config, sym, date, retries).await {
-            Ok(records) => {
-                let n = records.len() as u64;
-                match write_img(&path, date, &sym.symbol, &records) {
-                    Ok(bytes) => KindOutcome {
-                        status: "ok",
-                        records: n,
-                        bytes,
-                        error: None,
-                    },
-                    Err(e) => KindOutcome {
-                        status: "error",
-                        records: n,
-                        bytes: 0,
-                        error: Some(format!("write img: {e}")),
-                    },
-                }
-            }
-            Err(e) => KindOutcome {
-                status: "error",
-                records: 0,
-                bytes: 0,
-                error: Some(e),
-            },
+    let hf_kind = match kind { Kind::Tck => HishfKind::Tick, Kind::Img => HishfKind::Image };
+    match fetch_file(session, config, sym, date, hf_kind, retries).await {
+        Ok((source, raw)) => decode_and_write(&path, date, sym, kind, &raw, source)
+            .unwrap_or_else(|e| KindOutcome {
+                status: if e.is::<std::io::Error>() { "error" } else { "decode_error" },
+                records: 0, bytes: 0, error: Some(e.to_string()),
+            }),
+        Err(e) => KindOutcome {
+            status: if e.starts_with("missing:") { "missing" } else { "error" },
+            records: 0, bytes: 0, error: Some(e),
         },
     }
 }
@@ -750,7 +743,7 @@ async fn run_l2(args: L2Args) -> AnyResult<()> {
                     )
                     .await;
                     match outcome.status {
-                        "ok" => ok_count += 1,
+                        "ok" | "no_trades" => ok_count += 1,
                         "skipped" => skipped_count += 1,
                         _ => {}
                     }
@@ -841,10 +834,10 @@ async fn run_l2(args: L2Args) -> AnyResult<()> {
                 }
                 let has_err = kinds
                     .values()
-                    .any(|v| v.get("status").and_then(Value::as_str) == Some("error"));
+                    .any(|v| matches!(v.get("status").and_then(Value::as_str), Some("error" | "empty" | "missing" | "decode_error")));
                 let any_ok = kinds
                     .values()
-                    .any(|v| v.get("status").and_then(Value::as_str) == Some("ok"));
+                    .any(|v| matches!(v.get("status").and_then(Value::as_str), Some("ok" | "no_trades")));
                 let status = if has_err {
                     if any_ok {
                         "partial"
@@ -904,7 +897,7 @@ async fn run_l2(args: L2Args) -> AnyResult<()> {
         status_counts.insert(status.to_string(), json!(count + 1));
         if let Some(kinds) = rec.get("kinds").and_then(Value::as_object) {
             for (name, value) in kinds {
-                if value.get("status").and_then(Value::as_str) == Some("ok") {
+                if matches!(value.get("status").and_then(Value::as_str), Some("ok" | "no_trades")) {
                     let cur = kind_ok.get(name).and_then(Value::as_u64).unwrap_or(0);
                     kind_ok.insert(name.clone(), json!(cur + 1));
                     let cur_records = kind_records.get(name).and_then(Value::as_u64).unwrap_or(0);
@@ -946,6 +939,32 @@ async fn run_l2(args: L2Args) -> AnyResult<()> {
     Ok(())
 }
 
+fn replay_file(args: &[String]) -> AnyResult<()> {
+    let [day, symbol, input, output] = args else {
+        return Err("expected replay YYYYMMDD SYMBOL FILE.img|FILE.tck OUT_ROOT".into());
+    };
+    let date = parse_date(day)?;
+    let sym = normalize_symbol(symbol)?;
+    let kind = match Path::new(input).extension().and_then(|s| s.to_str()) {
+        Some("img") => Kind::Img,
+        Some("tck") => Kind::Tck,
+        _ => return Err("expected a .tck or .img container".into()),
+    };
+    let path = output_path(Path::new(output), date, kind, &sym.symbol);
+    if path.exists() {
+        return Err(format!("output exists: {}", path.display()).into());
+    }
+    let raw = fs::read(input)?;
+    let source = json!({"size": raw.len(), "offline": true});
+    fs::create_dir_all(path.parent().ok_or("invalid output path")?)?;
+    let result = decode_and_write(&path, date, &sym, kind, &raw, source)?;
+    if let Some(error) = result.error {
+        return Err(error.into());
+    }
+    println!("{} records={} file={}", result.status, result.records, path.display());
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
@@ -953,6 +972,7 @@ fn main() {
         return;
     }
     let result: AnyResult<()> = match args[0].as_str() {
+        "replay" => replay_file(&args[1..]),
         "l2" => match parse_l2_args(&args[1..]) {
             Ok(parsed) => {
                 let rt = tokio::runtime::Builder::new_multi_thread()
@@ -978,6 +998,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn offline_img_keeps_odd_lots_and_valid_zero() -> AnyResult<()> {
+        use flate2::{read::GzDecoder, write::ZlibEncoder};
+        use std::io::Read;
+
+        let data = b"01000001\x020T93000\x0230165\x02500\x030T93000\x0231400.000";
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(data)?;
+        let compressed = encoder.finish()?;
+        let mut input = 3u64.to_le_bytes().to_vec();
+        input.extend_from_slice(&(compressed.len() as u64).to_le_bytes());
+        input.extend_from_slice(&(data.len() as u64).to_le_bytes());
+        input.extend_from_slice(&compressed);
+        let dest = std::env::temp_dir().join(format!("qm-img-{}.bin.gz", std::process::id()));
+        let sym = normalize_symbol("000001.SZ")?;
+        let outcome = decode_and_write(&dest, 20261221, &sym, Kind::Img, &input, json!({}))?;
+        let raw = fs::read(&dest)?;
+        fs::remove_file(&dest)?;
+        assert_eq!(outcome.records, 2);
+        let mut decoded = Vec::new();
+        GzDecoder::new(raw.as_slice()).read_to_end(&mut decoded)?;
+        let start = 12 + u32::from_le_bytes(decoded[8..12].try_into()?) as usize;
+        let header: Value = serde_json::from_slice(&decoded[12..start])?;
+        assert_eq!(header["version"], 2);
+        assert_eq!(header["source"]["unique_valid_times"], 1);
+        let data = &decoded[start..];
+        let extras = &data[data.len() - 2 * (160 + 20 + 4)..];
+        assert_eq!(u64::from_le_bytes(extras[..8].try_into()?), 165);
+        assert_eq!(u64::from_le_bytes(extras[88..96].try_into()?), 400);
+        assert_eq!(&extras[340..342], &[1, 0]);
+        Ok(())
+    }
+
+    #[test]
     fn normalizes_symbols() {
         let a = normalize_symbol("600519.SH").unwrap();
         assert_eq!(a.code8, "sh600519");
@@ -996,5 +1049,7 @@ mod tests {
         assert_eq!(parse_date("20261221").unwrap(), 20_261_221);
         assert_eq!(parse_date("2026-12-21").unwrap(), 20_261_221);
         assert!(parse_date("20261301").is_err());
+        assert!(parse_date("20260229").is_err());
+        assert!(parse_date("20240229").is_ok());
     }
 }

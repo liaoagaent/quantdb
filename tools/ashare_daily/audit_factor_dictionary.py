@@ -25,6 +25,7 @@ def audit(
     root: Path,
     *,
     legacy_income: bool = False,
+    legacy_active_mask: bool = False,
     reports=None,
 ) -> list[dict]:
     with np.load(panel) as data:
@@ -41,7 +42,10 @@ def audit(
         base[col] = base[col].astype("Int64")
     base = base.set_index("symbol").sort_index()
     results, errors, symbols = fd.evaluate_extra_columns(
-        panel, universe_days=universe_days, workers=workers
+        panel,
+        universe_days=universe_days,
+        legacy_active_mask=legacy_active_mask,
+        workers=workers,
     )
     if errors or set(results) != set(fd.extra_formula_columns()):
         raise ValueError(f"Formula error for {date}: {errors}")
@@ -145,6 +149,11 @@ def main() -> None:
     )
     ap.add_argument("--universe-days", type=int, default=fd.HISTORY_DAYS)
     ap.add_argument(
+        "--legacy-active-mask",
+        action="store_true",
+        help="Replay the transitional 90-day rank mask on the full historical axis",
+    )
+    ap.add_argument(
         "--legacy-income",
         action="store_true",
         help="Replay legacy announcement ordering for income and share capital",
@@ -153,6 +162,8 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=5)
     ap.add_argument("--out", type=Path, default=ROOT / "temp" / "fd_audit")
     args = ap.parse_args()
+    if args.legacy_active_mask and args.universe_days != fd.HISTORY_DAYS:
+        ap.error("--legacy-active-mask requires the full historical universe")
     dates = args.dates.split(",")
     if len(set(dates)) != len(dates) or any(
         len(t) != 8 or not t.isdigit() for t in dates
@@ -175,11 +186,13 @@ def main() -> None:
             args.workers,
             args.data_root,
             legacy_income=args.legacy_income,
+            legacy_active_mask=args.legacy_active_mask,
             reports=reports,
         )
         report = {
             "universe_days": args.universe_days,
             "legacy_income": args.legacy_income,
+            "legacy_active_mask": args.legacy_active_mask,
             "records": records,
         }
         (args.out / f"{date}.json").write_text(

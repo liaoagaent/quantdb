@@ -154,10 +154,11 @@ def check_permutations(groups, ranks, target, bad, symbols):
         print(f"compatible_zero_tie_widths_days_1_2={widths}")
 
 
-def read_inputs(panel, universe_days):
+def read_inputs(panel, universe_days, *, legacy_active_mask=False):
+    if legacy_active_mask and universe_days != fd.HISTORY_DAYS:
+        raise ValueError("legacy active mask requires the full historical universe")
     with np.load(panel, allow_pickle=False) as data:
-        start, keep, _ = fd._panel_selection(data, universe_days)
-        _, active, _ = fd._panel_selection(data, fd.ACTIVE_DAYS)
+        start, keep, close = fd._panel_selection(data, universe_days)
         dates = data["dates"][start:].astype(str)
         symbols = data["symbols"][keep].astype(str)
         variables = {
@@ -166,7 +167,8 @@ def read_inputs(panel, universe_days):
         }
     if len(dates) < 5:
         raise ValueError("need at least five sessions")
-    ev = fd._nested_rank_evaluator(variables, active[keep][None, :], symbols, 8)
+    active = fd._rank_mask(dates, close, legacy_active_mask=legacy_active_mask)
+    ev = fd._nested_rank_evaluator(variables, active[None, :], symbols, 8)
     x = ev.evaluate("R(h)")[-5:].copy()
     y = ev.evaluate("R(v)")[-5:].copy()
     corr = ev.evaluate("CORR(R(h),R(v),3)")[-3:].copy()
@@ -174,8 +176,10 @@ def read_inputs(panel, universe_days):
     return dates[-3:], symbols, x, y, corr, pred
 
 
-def audit(panel, reference, universe_days):
-    dates, symbols, x, y, corr, pred = read_inputs(panel, universe_days)
+def audit(panel, reference, universe_days, *, legacy_active_mask=False):
+    dates, symbols, x, y, corr, pred = read_inputs(
+        panel, universe_days, legacy_active_mask=legacy_active_mask
+    )
     col = "feat_wq_a015"
     ref = pd.read_parquet(reference, columns=["symbol", "date", col])
     if (
@@ -188,7 +192,7 @@ def audit(panel, reference, universe_days):
         raise ValueError("need an independent reference with matching date and symbols")
     target = ref.set_index("symbol")[col].reindex(symbols).to_numpy(dtype=float)
     visible = np.isin(symbols, ref.symbol)
-    bad = np.abs(pred - target) >= 1e-5
+    bad = np.isfinite(pred) & np.isfinite(target) & (pred != target)
     missing = visible & (np.isfinite(pred) != np.isfinite(target))
     print(f"{dates[-1]} rows={len(ref)} missing={missing.sum()} errors={bad.sum()}")
     groups_by_day, midpoints = [], []
@@ -212,7 +216,7 @@ def audit(panel, reference, universe_days):
     complete = np.isfinite(exact) & np.isfinite(target)
     print(
         f"complete={complete.sum()} exact_midrank_errors="
-        f"{(np.abs(exact - target) >= 1e-5).sum()}"
+        f"{(complete & (exact != target)).sum()}"
     )
     if complete.sum() == len(ref) and not missing.any():
         check_permutations(groups_by_day, ranks, target, bad, symbols)
@@ -223,5 +227,11 @@ if __name__ == "__main__":
     parser.add_argument("panel", type=Path)
     parser.add_argument("reference", type=Path)
     parser.add_argument("--universe-days", type=int, default=fd.HISTORY_DAYS)
+    parser.add_argument("--legacy-active-mask", action="store_true")
     args = parser.parse_args()
-    audit(args.panel, args.reference, args.universe_days)
+    audit(
+        args.panel,
+        args.reference,
+        args.universe_days,
+        legacy_active_mask=args.legacy_active_mask,
+    )

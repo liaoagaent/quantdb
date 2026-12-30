@@ -35,7 +35,7 @@ def update_index_daily(root: Path, target_date: str) -> pd.DataFrame:
     if not dates:
         raise FileNotFoundError(f"no prior index_daily partition under {root / rel}")
     ref = pd.read_parquet(partition_path(root, rel, dates[-1]))
-    cats = dict(zip(ref["symbol"].astype(str), ref["Category"].astype(str)))
+    cats = dict(zip(ref["symbol"].astype(str), ref["Category"].astype(str), strict=True))
     symbols = [str(s) for s in ref["symbol"].tolist()]
 
     from eltdx import TdxClient
@@ -47,7 +47,9 @@ def update_index_daily(root: Path, target_date: str) -> pd.DataFrame:
         for symbol in symbols:
             try:
                 code = _tdx_code(symbol)
-                bars = client.bars.get(code, period="day", count=3)
+                # A weekly gap or a retry after a holiday can exceed three bars.
+                count = max(3, (pd.Timestamp.today() - target_ts).days + 1)
+                bars = client.bars.get(code, period="day", count=min(count, 800))
                 match = None
                 for b in bars.bars:
                     if pd.Timestamp(b.time.date()) == target_ts:
@@ -78,8 +80,11 @@ def update_index_daily(root: Path, target_date: str) -> pd.DataFrame:
     if failed:
         log.warning("index_daily %s: %d/%d failed: %s", target_date, len(failed), len(symbols), failed[:5])
     df = pd.DataFrame(rows).reindex(columns=INDEX_COLUMNS)
-    if df.empty:
-        raise RuntimeError(f"index_daily {target_date}: no rows fetched")
+    if failed or df.empty or df["symbol"].duplicated().any():
+        raise RuntimeError(
+            f"index_daily {target_date}: incomplete {len(df)}/{len(symbols)}, "
+            f"missing {failed[:5]}"
+        )
     df = df.sort_values("symbol").reset_index(drop=True)
     atomic_write_parquet(df, out_path)
     return df

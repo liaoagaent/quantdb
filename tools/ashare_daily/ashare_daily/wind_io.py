@@ -68,7 +68,9 @@ def _parse_time(time_series) -> pd.Series:
     return hh * 3600 + mm * 60 + ss + ms / 1000.0
 
 
-def load_snapshot(stock_dir: str | Path, *, deal=None, auction_gap_ms=None) -> pd.DataFrame:
+def load_snapshot(
+    stock_dir: str | Path, *, deal=None, auction_gap_ms=None, wind_gap_minute=None
+) -> pd.DataFrame:
     p = Path(stock_dir) / "行情.csv"
     if not p.exists():
         return pd.DataFrame()
@@ -96,11 +98,15 @@ def load_snapshot(stock_dir: str | Path, *, deal=None, auction_gap_ms=None) -> p
     within_close = float(sec.max()) <= 54090.0 if len(sec) else False
     if has_lunch or within_close:
         return df.sort_values("seconds", kind="stable").reset_index(drop=True)
-    return _enrich_snapshot(df, stock_dir, deal=deal, auction_gap_ms=auction_gap_ms)
+    return _enrich_snapshot(
+        df, stock_dir, deal=deal, auction_gap_ms=auction_gap_ms,
+        wind_gap_minute=wind_gap_minute,
+    )
 
 
 def _enrich_snapshot(
-    df: pd.DataFrame, stock_dir: str | Path, *, deal=None, auction_gap_ms=None
+    df: pd.DataFrame, stock_dir: str | Path, *, deal=None, auction_gap_ms=None,
+    wind_gap_minute=None,
 ) -> pd.DataFrame:
     from .book_replay import clock_offset
     from .snapshot_clock import prepare_snapshot_frame
@@ -117,6 +123,7 @@ def _enrich_snapshot(
     return prepare_snapshot_frame(
         df, Path(stock_dir).name, compressed=False, offset_ms=offset,
         auction_gap_ms=auction_gap_ms,
+        wind_gap_minute=wind_gap_minute,
     )
 
 

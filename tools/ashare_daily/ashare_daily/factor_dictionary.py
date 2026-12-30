@@ -42,7 +42,7 @@ log = logging.getLogger("ashare_daily.factor_dictionary")
 
 SCHEMA_KEY = "6_ml_datasets/factor_dictionary"
 DEFAULT_LOOKBACK = 900
-PANEL_CACHE_VERSION = 2
+PANEL_CACHE_VERSION = 3
 DEFAULT_OUTPUT = REPO_ROOT / "data/ashare_build/reference/6_ml_datasets"
 # Storage is indexed by trading days. V5's rolling state starts at the first
 # session on or after T - 1300 *calendar* days (inclusive).
@@ -51,9 +51,10 @@ ACTIVE_DAYS = 90
 # Inferred from the suspension boundary in the December replay. Only the
 # volume rank uses this eligibility test. Keep the entire correlation history.
 _A003_VOLUME_SESSIONS = 45
-# These nested correlations rank historical prices and volumes separately.
-_NESTED_VOLUME_RANKS = frozenset({"Alpha191_179", "feat_wq_a015"})
+# These correlations rank historical volumes on the same expanded pool.
+_NESTED_VOLUME_RANKS = frozenset({"Alpha191_179", "feat_wq_a015", "feat_wq_a044"})
 TECHNICAL_SOURCE = "5_technical_derived/technical_indicators"
+MINUTE_SOURCE = "1_kline_data/min1_kline"
 PANEL_SOURCES = (
     "1_kline_data/daily_backward",
     "1_kline_data/daily_unadjusted",
@@ -102,7 +103,6 @@ _FULL_PANEL_COLUMNS = frozenset({
     "feat_wq_a006",
     "feat_wq_a026",
     "feat_wq_a040",
-    "feat_wq_a044",
     "feat_wq_a055",
     "feat_yyc_step_ma21",
     "Alpha191_036",
@@ -251,10 +251,6 @@ VALUATION_FIELDS = [
 BENCHMARKS = ("000905.SH",)
 
 
-def _dq(path: Path) -> str:
-    return path.as_posix().replace("'", "''")
-
-
 def _is_stock_symbol(symbol: str) -> bool:
     """Return whether ``symbol`` is an A-share stock code (not an index)."""
     text = str(symbol)
@@ -285,8 +281,7 @@ def _clean_min1_price(value: float) -> float:
 
 def _min1_extra_daily_bars(
     con: duckdb.DuckDBPyConnection,
-    root: Path,
-    dates: list[str],
+    paths: list[str],
     bw: pd.DataFrame,
 ) -> pd.DataFrame:
     """Aggregate partial-session stock bars that exist only in minute data.
@@ -299,44 +294,38 @@ def _min1_extra_daily_bars(
     added: the daily feed intentionally omits those historical sessions.
     Index symbols in minute partitions are excluded by ``_is_stock_symbol``.
     """
-    paths = []
-    path_by_day: dict[str, str] = {}
-    for day in dates:
-        path = partition_path(root, "1_kline_data/min1_kline", day)
-        if path.is_file():
-            path_by_day[day] = path.as_posix()
-            paths.append(path.as_posix())
     if not paths or bw.empty:
         return pd.DataFrame(columns=bw.columns)
-    day_key = (
-        pd.to_datetime(bw["time"])
-        .dt.strftime("%Y%m%d")
-        .to_numpy(dtype=object)
-    )
-    daily_pairs = set(zip(day_key, bw["symbol"].astype(str)))
-    pairs = con.execute(
-        """
-        SELECT CAST(dt AS VARCHAR) AS dt, symbol
-        FROM read_parquet(?)
-        GROUP BY 1, 2
-        HAVING COUNT(*) < 240
-        """,
-        [paths],
-    ).fetchall()
+    # Avoid materialising several million (date, symbol) tuples in Python.
+    con.register("_panel_daily", bw[["time", "symbol"]])
+    try:
+        pairs = con.execute(
+            """
+            WITH partial AS (
+                SELECT CAST(dt AS VARCHAR) AS dt, symbol
+                FROM read_parquet(?)
+                GROUP BY 1, 2
+                HAVING COUNT(*) < 240
+            )
+            SELECT m.dt, m.symbol FROM partial m
+            ANTI JOIN _panel_daily d
+            ON m.symbol = d.symbol
+               AND strptime(m.dt, '%Y%m%d') = CAST(d.time AS DATE)
+            """,
+            [paths],
+        ).fetchall()
+    finally:
+        con.unregister("_panel_daily")
     extra_keys = [
         (str(day)[:8], str(symbol))
         for day, symbol in pairs
-        if (str(day)[:8], str(symbol)) not in daily_pairs
-        and _is_stock_symbol(symbol)
+        if _is_stock_symbol(symbol)
     ]
     if not extra_keys:
         return pd.DataFrame(columns=bw.columns)
     keys = pd.DataFrame(extra_keys, columns=["dt", "symbol"])
-    extra_paths = [
-        path_by_day[day]
-        for day in sorted(keys["dt"].unique().tolist())
-        if day in path_by_day
-    ]
+    extra_days = {f"dt={day}" for day in keys["dt"].unique()}
+    extra_paths = [p for p in paths if Path(p).parent.name in extra_days]
     con.register("_min1_extra_keys", keys)
     try:
         bars = con.execute(
@@ -403,6 +392,32 @@ def _check_inputs(root: Path, end_date: str) -> None:
         raise FileNotFoundError(f"{end_date} missing partitions: {', '.join(missing)}")
 
 
+def _partition_stamp(path: Path) -> bytes:
+    # A backfill can retain an old mtime. Include file identity for atomic
+    # replacements, plus the partition name for added or removed sessions.
+    info = path.stat()
+    return (
+        f"{path.parent.name}:{info.st_ino}:{info.st_size}:"
+        f"{info.st_mtime_ns}:{info.st_ctime_ns};"
+    ).encode()
+
+
+def _panel_inputs(root: Path, dates: list[str]) -> tuple[dict[str, list[str]], str]:
+    """Fingerprint exactly the files read, including optional minute bars."""
+    files: dict[str, list[str]] = {}
+    signature = hashlib.sha256()
+    for rel in (*PANEL_SOURCES, MINUTE_SOURCE):
+        signature.update(rel.encode())
+        files[rel] = []
+        for date in dates:
+            path = partition_path(root, rel, date)
+            if rel == MINUTE_SOURCE and not path.is_file():
+                continue
+            signature.update(_partition_stamp(path))
+            files[rel].append(path.as_posix())
+    return files, signature.hexdigest()
+
+
 def _technical_history(root: Path, dates: list[str]) -> tuple[list[str], str]:
     """Independent historical closes only. Local technicals reuse daily_backward."""
     paths = []
@@ -417,7 +432,7 @@ def _technical_history(root: Path, dates: list[str]) -> tuple[list[str], str]:
             if meta.get("source") == "self_built_ashare_daily":
                 continue
         paths.append(path.as_posix())
-        signature.update(f"{date}:{path.stat().st_mtime_ns};".encode())
+        signature.update(_partition_stamp(path))
     return paths, signature.hexdigest()
 
 
@@ -472,29 +487,14 @@ def load_panel(
     dates = sorted(sessions)[-lookback:]
     technical_paths, technical_key = _technical_history(root, dates)
     cache = _panel_cache_path(end_date, lookback, root)
-    latest = max(
-        partition_path(root, rel, date).stat().st_mtime_ns
-        for date in dates
-        for rel in PANEL_SOURCES
-    )
-    min1_latest = max(
-        (
-            path.stat().st_mtime_ns
-            for date in dates
-            if (
-                path := partition_path(
-                    root, "1_kline_data/min1_kline", date
-                )
-            ).is_file()
-        ),
-        default=0,
-    )
-    latest = max(latest, min1_latest)
-    if not refresh and cache.is_file() and cache.stat().st_mtime_ns >= latest:
+    files, input_key = _panel_inputs(root, dates)
+    if not refresh and cache.is_file():
         with np.load(cache) as panel:
             if (
                 np.array_equal(panel["dates"], dates)
                 and "rank_open" in panel
+                and "input_key" in panel
+                and panel["input_key"].item() == input_key
                 and "technical_key" in panel
                 and panel["technical_key"].item() == technical_key
                 and "panel_cache_version" in panel
@@ -504,19 +504,21 @@ def load_panel(
     cache.parent.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect()
     try:
-        start_date = dates[0]
         t0 = time.time()
-        bw_glob = _dq(root / "1_kline_data" / "daily_backward" / "dt=*" / "data.parquet")
-        bw = con.execute(
-            f"""
-            SELECT symbol, time, open, high, low, close, volume, amount
-            FROM read_parquet('{bw_glob}')
-            WHERE time >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
-              AND time <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
-            """
-        ).fetchdf()
+        first = datetime.strptime(dates[0], "%Y%m%d")
+        last_day = datetime.strptime(end_date, "%Y%m%d")
+
+        def history(rel: str, fields: str, time_col: str = "time") -> pd.DataFrame:
+            return con.execute(
+                f"SELECT symbol, {time_col}, {fields} FROM read_parquet(?) "
+                f"WHERE {time_col} BETWEEN ? AND ?",
+                [files[rel], first, last_day],
+            ).fetchdf()
+
+        ohlcv = "open, high, low, close, volume, amount"
+        bw = history("1_kline_data/daily_backward", ohlcv)
         log.info("panel base rows=%d symbols=%d (%.1fs)", len(bw), bw["symbol"].nunique(), time.time() - t0)
-        extra_bw = _min1_extra_daily_bars(con, root, dates, bw)
+        extra_bw = _min1_extra_daily_bars(con, files[MINUTE_SOURCE], bw)
         if not extra_bw.empty:
             log.info("panel min1-only stock daily rows=%d", len(extra_bw))
             bw = pd.concat([bw, extra_bw], ignore_index=True)
@@ -531,15 +533,7 @@ def load_panel(
                 index=idx
             )
         # l1_l2 corrections (later snapshots update a handful of adjusted prices)
-        l2_glob = _dq(root / "6_ml_datasets" / "l1_l2_factors" / "dt=*" / "data.parquet")
-        l2 = con.execute(
-            f"""
-            SELECT symbol, date, open, high, low, close, volume, amount
-            FROM read_parquet('{l2_glob}')
-            WHERE date >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
-              AND date <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
-            """
-        ).fetchdf()
+        l2 = history("6_ml_datasets/l1_l2_factors", ohlcv, "date")
         log.info("panel l2 rows=%d (%.1fs)", len(l2), time.time() - t0)
         l2 = l2.sort_values(["symbol", "date"])
         l2_syms = sorted(set(l2["symbol"].astype(str)))
@@ -558,14 +552,7 @@ def load_panel(
             W[col] = pd.DataFrame(arr, index=idx, columns=cols)
         del bw, l2
         # unadjusted close -> adjusted vwap
-        raw_glob = _dq(root / "1_kline_data" / "daily_unadjusted" / "dt=*" / "data.parquet")
-        raw = con.execute(
-            f"""
-            SELECT symbol, time, close FROM read_parquet('{raw_glob}')
-            WHERE time >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
-              AND time <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
-            """
-        ).fetchdf()
+        raw = history("1_kline_data/daily_unadjusted", "close")
         rawc = raw.pivot(index="time", columns="symbol", values="close").reindex(
             index=idx, columns=cols
         )
@@ -655,15 +642,7 @@ def load_panel(
             W["amount"] * 10000.0 * adj / W["volume"].where(W["volume"] > 0)
         ).astype(np.float64)
         # valuation fields
-        val_glob = _dq(root / "5_technical_derived" / "valuation" / "dt=*" / "data.parquet")
-        val = con.execute(
-            f"""
-            SELECT symbol, time, {', '.join(VALUATION_FIELDS)}
-            FROM read_parquet('{val_glob}')
-            WHERE time >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
-              AND time <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
-            """
-        ).fetchdf()
+        val = history("5_technical_derived/valuation", ", ".join(VALUATION_FIELDS))
         log.info("panel valuation rows=%d (%.1fs)", len(val), time.time() - t0)
         val = val.sort_values(["symbol", "time"])
         val_cols = sorted(set(val["symbol"].astype(str)) | set(all_syms))
@@ -695,20 +674,14 @@ def load_panel(
         for k, arr in V.items():
             arrays[f"V_{k}"] = arr
         # benchmark index
-        idx_glob = _dq(root / "1_kline_data" / "index_daily" / "dt=*" / "data.parquet")
-        bidx = con.execute(
-            f"""
-            SELECT symbol, time, open, close FROM read_parquet('{idx_glob}')
-            WHERE time >= TIMESTAMP '{start_date[:4]}-{start_date[4:6]}-{start_date[6:]}'
-              AND time <= TIMESTAMP '{end_date[:4]}-{end_date[4:6]}-{end_date[6:]}'
-            """
-        ).fetchdf()
+        bidx = history("1_kline_data/index_daily", "open, close")
         for bench in BENCHMARKS:
             sub = bidx[bidx["symbol"].astype(str) == bench]
             sub = sub.set_index("time").reindex(idx)
             for col in ["open", "close"]:
                 arrays[f"B_{bench}_{col}"] = sub[col].to_numpy(dtype=np.float64)
         arrays["dates"] = np.array(dates)
+        arrays["input_key"] = np.array(input_key)
         arrays["technical_key"] = np.array(technical_key)
         arrays["panel_cache_version"] = np.array(PANEL_CACHE_VERSION)
         arrays["symbols"] = np.array(list(cols))
@@ -1115,17 +1088,30 @@ COLUMN_FORMULA_OVERRIDES: dict[str, str] = {
 }
 
 
-def _worker_init(panel_npz: str, cache_size: int, universe_days: int) -> None:
+def _rank_mask(dates, close, *, legacy_active_mask: bool) -> np.ndarray:
+    """Keep the entire selected universe for new snapshots."""
+    if not legacy_active_mask:
+        return np.ones(close.shape[1], dtype=bool)
+    cutoff = datetime.strptime(dates[-1], "%Y%m%d") - timedelta(days=ACTIVE_DAYS)
+    first = np.searchsorted(dates, cutoff.strftime("%Y%m%d"))
+    return np.isfinite(close[first:]).any(axis=0)
+
+
+def _worker_init(
+    panel_npz: str,
+    cache_size: int,
+    universe_days: int,
+    legacy_active_mask: bool = False,
+) -> None:
     global _G_EVAL, _G_VARS, _G_LAST_IDX, _G_T, _G_CACHE_SIZE, _G_SYMBOLS
-    global _G_UNIVERSE_DAYS
+    global _G_RANK_DAYS
     vars_, dates, symbols = load_base_variables(panel_npz, universe_days=universe_days)
     _G_VARS = vars_
-    _G_UNIVERSE_DAYS = universe_days
-    # ``load_base_variables`` has already restricted the panel to the
-    # configured universe window (1,300 calendar days by default).  The new
-    # official snapshots keep every such symbol in cross-sectional ranks; do
-    # not apply the legacy 90-day activity mask on top of the universe.
-    active = np.ones(len(symbols), dtype=bool)
+    _G_RANK_DAYS = ACTIVE_DAYS if legacy_active_mask else universe_days
+    # Daily builds rank the entire selected panel. A transitional historical
+    # snapshot kept the full axis for IF/Z while limiting price ranks to
+    # active listings. Removing those columns would change the Z denominator.
+    active = _rank_mask(dates, vars_["c"], legacy_active_mask=legacy_active_mask)
     _G_EVAL = FactorEvaluatorNP(
         vars_,
         cache_size=cache_size,
@@ -1175,7 +1161,7 @@ def _worker_eval(name: str) -> tuple[str, Any, str | None]:
         ev = _G_EVAL
         if (
             name == "feat_wq_a003"
-            and globals().get("_G_UNIVERSE_DAYS", ACTIVE_DAYS) != HISTORY_DAYS
+            and _G_RANK_DAYS != HISTORY_DAYS
         ):
             inputs = _G_VARS.copy()
             quoted = np.isfinite(inputs["c"][-_A003_VOLUME_SESSIONS:]).any(axis=0)
@@ -1187,21 +1173,21 @@ def _worker_eval(name: str) -> tuple[str, Any, str | None]:
                 full_history=True,
                 universe_mask=_G_EVAL.universe_mask,
             )
-        elif name in {"feat_surge_volatility", "feat_wq_a044"}:
+        elif name == "feat_surge_volatility":
             # Keep the full axis for the final Z-score, but mask inactive
             # volumes before IF. Otherwise stale variance survives even after
-            # 20 zero returns. a044 uses the historical volume ranks directly.
-            inputs = _G_VARS
-            if name == "feat_surge_volatility":
-                inputs = _G_VARS.copy()
-                inputs["v"] = inputs["volume"] = np.where(
-                    _G_EVAL.universe_mask, _G_VARS["v"], np.nan
-                )
+            # 20 zero returns.
+            inputs = _G_VARS.copy()
+            inputs["v"] = inputs["volume"] = np.where(
+                _G_EVAL.universe_mask, _G_VARS["v"], np.nan
+            )
             ev = FactorEvaluatorNP(
-                inputs, cache_size=_G_CACHE_SIZE, factor_dictionary=True,
+                inputs,
+                cache_size=_G_CACHE_SIZE,
+                factor_dictionary=True,
                 full_history=True,
             )
-        elif name in _NESTED_VOLUME_RANKS:
+        elif name in _NESTED_VOLUME_RANKS and not _G_EVAL.universe_mask.all():
             ev = _nested_rank_evaluator(
                 _G_VARS, _G_EVAL.universe_mask, _G_SYMBOLS, _G_CACHE_SIZE
             )
@@ -1226,9 +1212,10 @@ def _worker_eval(name: str) -> tuple[str, Any, str | None]:
         if isinstance(res, np.ndarray):
             if res.ndim == 2:
                 res = res[-1]
-            if name == "Alpha191_159":
-                # A window with no low below the previous close has a zero
-                # denominator. V5 leaves the result missing in that case.
+            if name in {"Alpha191_159", "gtja_040"}:
+                # V5 leaves undefined ratios missing. The denominator can be
+                # zero when lows never fall below the previous close (159),
+                # or a new listing has no flat/down volume in 26 bars (040).
                 res = np.where(np.isinf(res), np.nan, res)
             return name, np.asarray(res, dtype=np.float64), None
         return name, np.full(len(_G_SYMBOLS), float(res), dtype=np.float64), None
@@ -1241,15 +1228,18 @@ def evaluate_extra_columns(
     *,
     columns: list[str] | None = None,
     universe_days: int = HISTORY_DAYS,
+    legacy_active_mask: bool = False,
     workers: int = 8,
     cache_size: int = 16,
 ) -> tuple[dict[str, np.ndarray], dict[str, str], list[str]]:
+    if legacy_active_mask and universe_days != HISTORY_DAYS:
+        raise ValueError("legacy active mask requires the full historical universe")
     cols = columns or extra_formula_columns()
     panel_npz = str(panel_npz)
     results: dict[str, np.ndarray] = {}
     errors: dict[str, str] = {}
     if workers <= 1:
-        _worker_init(panel_npz, cache_size, universe_days)
+        _worker_init(panel_npz, cache_size, universe_days, legacy_active_mask)
         symbols = list(_G_SYMBOLS)
         for name in cols:
             _, arr, err = _worker_eval(name)
@@ -1261,7 +1251,7 @@ def evaluate_extra_columns(
     with ProcessPoolExecutor(
         max_workers=workers,
         initializer=_worker_init,
-        initargs=(panel_npz, cache_size, universe_days),
+        initargs=(panel_npz, cache_size, universe_days, legacy_active_mask),
     ) as pool:
         futs = {pool.submit(_worker_eval, name): name for name in cols}
         done = 0
@@ -1348,7 +1338,8 @@ def build_factor_dictionary_snapshot(
     if empty:
         raise ValueError(f"{end_date} all-null formula columns: {empty}")
     if np.isinf(formulas.to_numpy()).any():
-        raise ValueError(f"{end_date} infinite formula values")
+        bad = formulas.columns[np.isinf(formulas.to_numpy()).any(axis=0)].tolist()
+        raise ValueError(f"{end_date} infinite formula values: {bad}")
     out = pd.concat([base, formulas], axis=1)[_fd_columns()]
     out.attrs["source"] = "self_built_ashare_daily"
     out.attrs["history_calendar_days"] = HISTORY_DAYS

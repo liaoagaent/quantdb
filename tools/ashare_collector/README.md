@@ -72,6 +72,59 @@ python tools/ashare_daily/collect_l2.py --date 20261221 --workers 8
   - `time_ms` 为 `HHMMSSmmm`（如 `91500060` = 09:15:00.060）
 - `img` 列：`time_ms(u4)`、`pre_close/open/high/low/last/limit_up/limit_down/weighted_bid_price/weighted_ask_price/total_amount(f8)`、`total_trades/total_volume_shares/total_bid_volume_shares/total_ask_volume_shares(u8)`、`bid_px[10]/ask_px[10](f8)`、`bid_vol[10]/ask_vol[10](u8)`；档位不足 10 档补 0。
 
+## 快照 v2 和离线重放
+
+更新本地 eltdx 后重编采集器。建议另选新目录，保留旧文件用于逐列回归。
+`img` v2 继续输出整手 `bid_vol`、`ask_vol`，追加以下定长数组。
+
+| 字段 | 类型 | 用法 |
+|---|---|---|
+| `bid_shares[10]`、`ask_shares[10]` | u8 | 按原档号排列的整数股数 |
+| `bid_shares_valid[10]`、`ask_shares_valid[10]` | u1 | 1 表示该档有可用股数，含有效零股 |
+| `totals_valid[4]` | u1 | 累计笔数、成交股数、委买总股数、委卖总股数的有效标记 |
+
+文件头记录版本、单位、记录数和来源。在线采集保留源大小及服务端声明的 MD5。
+`source.issues` 记录异常行号和原始字段。遇到无效时间、非连续重复或非法数字时，
+构建因子输入会报错。唯一时刻的时间回退单独记录，仍按源顺序使用。
+`tck` 保持 v1，新增来源信息与成交笔数。旧 `img` v1 仍可读取，无法从整手列找回余股。
+
+如已保留原始容器，可在仓库根目录离线重放。日期和后缀代码须与源文件对应。
+命令按单文件执行，目标已存在时拒绝覆盖。
+
+```powershell
+$collector = 'tools/ashare_collector/target/release/ashare-collector.exe'
+& $collector replay 20261221 000001.SZ ./input/000001.img temp/l2_v2
+& $collector replay 20261221 000001.SZ ./input/000001.tck temp/l2_v2
+```
+
+### 只读复核
+
+回放保留同一时刻的中间状态，再按时间保留最后状态。有效源股数受保护。
+THS 只在代码、上海交易日、时间、侧别、档号和正价格一致且单位为股时覆盖缺少源股数的档位。
+无匹配时沿用经过校验的逐笔恢复值或整手换算值。THS 不增加行，也不覆盖成交价。
+
+```powershell
+$env:PYTHONPATH = 'tools/ashare_daily;.;D:/gitProject/elths/src'
+$env:PYTHONUTF8 = '1'
+& .venv/Scripts/python.exe tools/ashare_daily/audit_l2_alignment.py --date 20261221 `
+    --raw-root temp/l2_v2 --wind-root D:/BaiduNetdiskDownload/20261221/20261221 `
+    --symbols-file docs/l1_l2_factors跨日样本_20261228.txt --workers 2 `
+    --report-dir temp/l2_review_v2
+```
+
+样本复核需预先准备列表内全部股票。去掉 `--symbols-file` 会核对全量候选。
+加 `--ths-dir <目录>` 可同时复核混合路径，目录按交易日分开，文件命名如
+`000001.SZ.hd1`，内容为 elths 的 `history_depth10_audit(...).response`。
+请保留原请求参数以供核对，尤其当响应中没有证券代码时。
+审计脚本不联网，只写报告。请为每次复核选择独立的报告目录。
+
+- `alignment_YYYYMMDD.jsonl` 按股列出输入摘要、分时段行数、双向缺失时间、重复次数、
+  共同时间戳的字段差异、推算行来源及混合覆盖统计。时间使用上海日内毫秒。
+- `summary_YYYYMMDD.json` 汇总库存和验收范围，`tdx_*.tsv`、`hybrid_*.tsv`
+  分列统计 211 个因子的精确差异。完整 Wind 因子基线另用 `audit_l1_l2.py --wind-root` 复核。
+- 存在错误、缺少候选、混合整股回退、因子值或类型差异时返回非零。
+  返回零只表示所选范围内的因子检查通过。原始行集、字段完整性及数据来源须单独复核。
+
 ## 冒烟验证（2026-12-21）
 
 - 5 只股票（600519.SH、000001.SZ、300750.SZ、688981.SH、601398.SH），4 并发，14.4s 完成；

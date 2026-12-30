@@ -72,7 +72,7 @@ def test_legacy_announcement_order_before_and_after_rolling():
 
 
 def test_a003_volume_eligibility_preserves_open_pool_and_history(monkeypatch):
-    monkeypatch.setattr(fd, "_G_UNIVERSE_DAYS", fd.ACTIVE_DAYS, raising=False)
+    monkeypatch.setattr(fd, "_G_RANK_DAYS", fd.ACTIVE_DAYS, raising=False)
     close = np.full((46, 3), np.nan)
     close[0, 0] = close[1, 1] = close[-1, 2] = 1.0
     volume = np.arange(138.0).reshape(46, 3)
@@ -170,6 +170,23 @@ def test_alpha191_159_zero_denominator_is_missing(monkeypatch):
     assert error is None
     assert np.isnan(values[0])
     assert np.isfinite(values[1])
+
+
+def test_gtja_040_no_flat_or_down_volume_is_missing(monkeypatch):
+    close = np.full((30, 3), np.nan)
+    close[-3:] = [[np.nan, 30, 20], [20, 20, 20], [21, 21, 19]]
+    volume = np.where(np.isfinite(close), 100.0, np.nan)
+    volume[-1] = 150.0
+    variables = {"c": close, "v": volume, "close": close, "volume": volume}
+    ev = fd.FactorEvaluatorNP(variables, factor_dictionary=True)
+    monkeypatch.setattr(fd, "_G_EVAL", ev, raising=False)
+    monkeypatch.setattr(fd, "_G_LAST_IDX", 29, raising=False)
+    monkeypatch.setattr(fd, "_G_T", 30, raising=False)
+    monkeypatch.setattr(fd, "_G_VARS", variables, raising=False)
+    monkeypatch.setattr(fd, "_G_CACHE_SIZE", 4, raising=False)
+    _, values, error = fd._worker_eval("gtja_040")
+    assert error is None
+    np.testing.assert_allclose(values, [np.nan, 150.0, 0.0], equal_nan=True)
 
 
 def test_calendar_selection_includes_boundary_and_first_day_listing():
@@ -289,14 +306,36 @@ def test_rank_formulas_keep_history_and_separate_eligibility(monkeypatch):
         "_G_LAST_IDX",
         "_G_T",
         "_G_CACHE_SIZE",
+        "_G_RANK_DAYS",
     ):
         monkeypatch.setattr(fd, key, None, raising=False)
     fd._worker_init("unused", 8, fd.HISTORY_DAYS)
-    for name in ("Alpha191_179", "feat_wq_a015", "feat_wq_a029", "feat_wq_a045"):
+    names = (
+        "Alpha191_179",
+        "feat_wq_a015",
+        "feat_wq_a044",
+        "feat_wq_a029",
+        "feat_wq_a045",
+    )
+    for name in names:
         assert fd._worker_eval(name)[2] is None
     active = [True, True, True, True]
-    assert seen == [(active, active)] * 4
+    assert seen == [(active, active)] * len(names)
+    seen.clear()
+    fd._worker_init("unused", 8, fd.HISTORY_DAYS, legacy_active_mask=True)
+    for name in names:
+        assert fd._worker_eval(name)[2] is None
+    quoted = [False, False, False, True]
+    historical_volumes = [True, True, False, True]
+    assert seen == [(quoted, historical_volumes)] * 3 + [(quoted, quoted)] * 2
     assert np.isfinite(v[0]).all()
+
+
+def test_legacy_mask_requires_full_axis():
+    with pytest.raises(ValueError, match="full historical universe"):
+        fd.evaluate_extra_columns(
+            "unused", universe_days=fd.ACTIVE_DAYS, legacy_active_mask=True
+        )
 
 
 def test_scale_inactive_columns_do_not_change_rounding():

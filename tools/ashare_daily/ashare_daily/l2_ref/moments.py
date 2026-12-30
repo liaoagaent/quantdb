@@ -1,7 +1,9 @@
 """Reference arithmetic for daily L2 moments and two-column regressions."""
 
 import ctypes
+import hashlib
 import math
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -36,20 +38,46 @@ def _load_fma():
 _fma = _load_fma()
 
 
+_SDK_SHA256 = "ff995ea3af81fa04506421831e303d3db776bdb7bbe9e6087af8859975fcbfe0"
+
+
+def _sdk_power(path: Path):
+    """Use only the calibrated x64 SDK build, without changing global FP flags."""
+    try:
+        if not path.is_absolute() or not path.is_file():
+            return None
+        if hashlib.sha256(path.read_bytes()).hexdigest() != _SDK_SHA256:
+            return None
+        lib = ctypes.CDLL(str(path), winmode=0x800)  # System32 dependencies only
+        if lib._get_FMA3_enable():
+            return lib.pow
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
 def _load_power():
-    """Use the matching scalar pow when the VC++ 2013 runtime is installed."""
+    """Keep the existing fallbacks on machines without the calibrated SDK."""
     if sys.platform == "win32":
-        try:
-            op = ctypes.CDLL("msvcr120.dll", winmode=0x800).pow  # System32 only
+        base = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+        op = _sdk_power(
+            base / "Windows Kits/10/Redist/10.0.22621.0/ucrt/DLLs/x64/ucrtbase.dll"
+        )
+        runtime = "ucrtbase-10.0.22621.5040-x64-fma3"
+        if op is None:
+            try:
+                op = ctypes.CDLL("msvcr120.dll", winmode=0x800).pow  # System32
+                runtime = "msvcr120"
+            except (AttributeError, OSError):
+                pass
+        if op is not None:
             op.argtypes = [ctypes.c_double, ctypes.c_double]
             op.restype = ctypes.c_double
-            return op
-        except (AttributeError, OSError):
-            pass
-    return math.pow
+            return op, runtime
+    return math.pow, "math.pow"
 
 
-_power = _load_power()
+_power, POWER_RUNTIME = _load_power()
 
 
 def realized_moments(returns, rv):
@@ -158,6 +186,10 @@ def linear_slope(x, y):
         raise ValueError("Expected paired one-dimensional observations")
     if len(x) < 3 or np.ptp(x) == 0:
         return np.nan
+    # With no price change the unique slope is +0. The signs of the two
+    # SVD rotations can otherwise leave -0 in the serialized factor.
+    if not y.any() and np.isfinite(x).all():
+        return 0.0
     try:
         from scipy.linalg import blas, lapack, svd
     except ImportError:

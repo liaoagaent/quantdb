@@ -126,6 +126,69 @@ def test_static_repeat_requires_unchanged_trade_count():
     assert 33978 in out.seconds.values
 
 
+@pytest.mark.parametrize(
+    "minute,gap,removed",
+    [
+        (26, (10034, 10035), 33970),
+        (27, (40034, 40035), 34060),
+        (28, (10034, 10035), 34090),
+        (29, (40034, 40035), 34180),
+        (27, (40000, 40034), None),  # Exclusive upper bound.
+        (27, (0, 60000), None),  # Two possible SH beats.
+        (None, (40034, 40035), 33970),  # Preserve the old phase-only mode.
+    ],
+)
+def test_wind_gap_selects_one_heartbeat_in_the_requested_minute(minute, gap, removed):
+    ticks = list(range(33910, 34200, 30))
+    frame = pd.DataFrame({"seconds": [31510, *ticks], "bid_price1": 8})
+    out = l2.prepare_snapshot_frame(
+        frame,
+        "600001.SH",
+        compressed=False,
+        offset_ms=34,
+        auction_gap_ms=gap,
+        wind_gap_minute=minute,
+    )
+    assert out.seconds[out.seconds >= 33900].tolist() == [
+        t for t in ticks if t != removed
+    ]
+
+
+@pytest.mark.parametrize(
+    "field", ["volume", "amount", "deal_count", "cum_volume", "price", "ask_volume2"]
+)
+def test_wind_minute_gap_keeps_trades_and_changed_books(field):
+    frame = pd.DataFrame(
+        {"seconds": [33258, 33978, 34038, 34098], "bid_price1": 8, field: [0, 0, 1, 0]}
+    )
+    kwargs = {
+        "compressed": False,
+        "offset_ms": 144,
+        "auction_gap_ms": (18144, 18145),
+        "wind_gap_minute": 27,
+    }
+    out = l2.prepare_snapshot_frame(frame, "000001.SZ", **kwargs)
+    assert out.loc[out.seconds.eq(34038), field].item() == 1
+    frame.loc[2, field] = 0
+    out = l2.prepare_snapshot_frame(frame, "000001.SZ", **kwargs)
+    assert out.seconds[out.seconds >= 33900].tolist() == [33978, 34098]
+
+
+@pytest.mark.parametrize(
+    "minute,compressed,gap",
+    [(25, False, (0, 1)), (30, False, (0, 1)), (27, True, (0, 1)), (27, False, None)],
+)
+def test_wind_gap_requires_a_legacy_export_and_valid_minute(minute, compressed, gap):
+    with pytest.raises(ValueError, match="Wind gap"):
+        l2.prepare_snapshot_frame(
+            pd.DataFrame(),
+            "600001.SH",
+            compressed=compressed,
+            auction_gap_ms=gap,
+            wind_gap_minute=minute,
+        )
+
+
 def test_sh_heartbeat_does_not_duplicate_late_real_quote():
     data = pd.DataFrame(
         {"seconds": [31513, 33302, 33314, 33345], "volume": [0, 1, 2, 3]}
@@ -246,6 +309,24 @@ def test_fused_line_fit_and_python_fallback(monkeypatch):
         moments.linear_slope(x, y[:-1])
 
 
+def test_signed_zero_report_is_separate_from_numerical_mismatches():
+    actual = pd.DataFrame({"x": [-0.0, 0.0, -1.0, np.nan]})
+    expected = pd.DataFrame({"x": [0.0, -0.0, 1.0, np.nan]})
+    result = compare(actual, expected).loc["x"]
+    assert result.signed_zero_diff == 2
+    assert result.different == 1
+    assert result.one_sided_null == 0
+
+
+def test_flat_price_slope_has_positive_zero_and_requires_variable_volume():
+    x = np.log1p(np.arange(1, 26, dtype=float))
+    y = np.zeros_like(x)
+    assert moments.linear_slope(x, y).hex() == "0x0.0p+0"
+    assert np.isnan(moments.linear_slope(np.ones_like(x), y))
+    y[-1] = 1e-15
+    assert moments.linear_slope(x, y) > 0
+
+
 def test_householder_update_keeps_the_product_residual(monkeypatch):
     x = np.array([1.0 + 2.0**-27])
     scale = 1.0 - 2.0**-27
@@ -277,6 +358,42 @@ def test_reference_scalar_power_rounding():
     skew, kurt = moments.realized_moments(r, (r * r).sum())
     assert skew.hex() == "-0x1.11f61260482e7p-1"
     assert kurt.hex() == "0x1.a20f5c87d252bp+0"
+
+
+def test_sdk_power_never_loads_an_unverified_binary(tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("unverified DLL reached the loader")
+
+    monkeypatch.setattr(moments.ctypes, "CDLL", unexpected)
+    path = tmp_path / "ucrtbase.dll"
+    assert moments._sdk_power(path) is None
+    path.write_bytes(b"other build")
+    assert moments._sdk_power(path) is None
+
+
+def test_sdk_power_respects_disabled_fma(tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    path = tmp_path / "ucrtbase.dll"
+    path.write_bytes(b"test")
+    monkeypatch.setattr(moments, "_SDK_SHA256", hashlib.sha256(b"test").hexdigest())
+    lib = SimpleNamespace(_get_FMA3_enable=lambda: 0, pow=object())
+    monkeypatch.setattr(moments.ctypes, "CDLL", lambda *a, **kw: lib)
+    assert moments._sdk_power(path) is None
+    lib._get_FMA3_enable = lambda: 1
+    assert moments._sdk_power(path) is lib.pow
+
+
+def test_sdk_moment_power_near_rounding_boundaries():
+    if not moments.POWER_RUNTIME.startswith("ucrtbase-"):
+        pytest.skip("Calibrated Windows SDK runtime unavailable")
+    for value, exponent, expected in [
+        ("0x1.0b6e492400000p+27", 1.5, "0x1.828e46df5e918p+40"),
+        ("0x1.079eca3f058f9p-1", 3, "0x1.178c4de5cdf36p-3"),
+        ("0x1.116de2846ae2ep-1", 4, "0x1.4d2a588c1c8dbp-4"),
+    ]:
+        assert moments._power(float.fromhex(value), exponent).hex() == expected
 
 
 def test_roll_normalizes_current_returns_before_lagged_returns():
@@ -376,11 +493,196 @@ def test_late_close_requires_a_trade_and_matching_clock():
             assert snap.set_index("seconds").at[54002, "cum_volume"] == 530
 
 
+def test_sh_reopening_requires_session_evidence_and_preserves_real_prints():
+    am = np.arange(34202, 41395, 3)
+    stamps = [31505, 34200, *am, 46802, 46805, 53820]
+    data = pd.DataFrame({"seconds": stamps, "price": np.arange(len(stamps))})
+    out = l2.prepare_snapshot_frame(data, "600001.SH", offset_ms=994)
+    q = out.set_index("seconds")
+    assert 41400 in q.index and 41402 not in q.index
+    assert q.at[46800, "price"] == q.at[41400, "price"]
+    assert q.at[46802, "price"] != q.at[46800, "price"]
+    for other, offset in [(data.iloc[:-1], 994), (data, 984)]:
+        conservative = l2.prepare_snapshot_frame(other, "600001.SH", offset_ms=offset)
+        assert 46800 not in conservative.seconds.values
+    actual = pd.concat([data, pd.DataFrame({"seconds": [46800], "price": [73]})])
+    out = l2.prepare_snapshot_frame(actual, "600001.SH", offset_ms=994)
+    assert out.loc[out.seconds.eq(46800), "price"].tolist() == [73]
+
+
+def test_sh_morning_end_and_first_lunch_heartbeat_are_independent():
+    ticks = np.arange(34200, 41397, 3)
+    data = pd.DataFrame({"seconds": [31502, *ticks, 41400, 41432, 46803]})
+    out = l2.prepare_snapshot_frame(data, "600001.SH", offset_ms=14)
+    assert out.seconds.between(41400, 41402).sum() == 2
+    other = data.loc[data.seconds.ne(41432)]
+    out = l2.prepare_snapshot_frame(other, "600001.SH", offset_ms=14)
+    assert 41402 not in out.seconds.values
+    other = pd.DataFrame({"seconds": [31508, *ticks, 41408, 46803]})
+    out = l2.prepare_snapshot_frame(other, "600001.SH", offset_ms=4)
+    assert 41400 in out.seconds.values and 41402 not in out.seconds.values
+
+
+def test_sh_lunch_anchors_do_not_propagate_across_slots():
+    from ashare_daily.snapshot_clock import _sh_lunch_marks
+
+    grid = np.arange(41408, 41600, 30)
+    raw = np.array([41407, 41407, 41439, 41467, 41469, 41497, 41498, 41528.5, 41561])
+    actual = _sh_lunch_marks(grid, raw)
+    assert actual.tolist() == [41407, 41439, 41468, 41498, 41528, 41558, 41588]
+    assert grid[0] == 41408
+    assert _sh_lunch_marks(grid, np.array([])).tolist() == grid.tolist()
+
+
+def test_sh_lunch_anchors_only_adjust_compressed_snapshots():
+    data = pd.DataFrame({"seconds": [31510, 41401, 41409, 41441, 46801]})
+    compressed = l2.prepare_snapshot_frame(data, "600001.SH", offset_ms=34)
+    full = l2.prepare_snapshot_frame(data, "600001.SH", compressed=False, offset_ms=34)
+    assert {41409, 41441, 41470}.issubset(compressed.seconds.values)
+    assert {41410, 41440, 41470}.issubset(full.seconds.values)
+    assert not {41410, 41440}.intersection(compressed.seconds.values)
+    assert compressed.seconds.is_unique and len(compressed) == len(full)
+
+
+def test_sh_wait_phase_uses_native_lunch_without_shifting_other_sessions():
+    am = np.arange(34201, 41400, 3)
+    stamps = [31510, 33909, *am, 41401, 41409, 41439, 46801, 54040]
+    data = pd.DataFrame({"seconds": stamps, "_row_source": "reported"})
+    out = l2.prepare_snapshot_frame(data, "600001.SH", offset_ms=34)
+    assert out.attrs["tdx_phase"] == 10
+    assert out.attrs["tdx_wait_phase"] == 9
+    assert 33909 in out.seconds.values and 33910 not in out.seconds.values
+    assert 46779 in out.seconds.values and 46780 not in out.seconds.values
+    assert 46750 in out.seconds.values and 46749 not in out.seconds.values
+    assert out.loc[out.seconds.eq(46779), "_row_source"].item() == "clock"
+    assert 33969 in out.seconds.values and 33970 not in out.seconds.values
+    assert 33130 in out.seconds.values and 54010 in out.seconds.values
+    assert set(am).issubset(out.seconds.values)
+    for value in (33970, 41470):
+        conflict = pd.concat(
+            [data, pd.DataFrame({"seconds": [value], "_row_source": ["reported"]})],
+            ignore_index=True,
+        )
+        kept = l2.prepare_snapshot_frame(conflict, "600001.SH", offset_ms=34)
+        assert 33910 in kept.seconds.values
+        assert 46780 in kept.seconds.values and 46779 not in kept.seconds.values
+    full = l2.prepare_snapshot_frame(data, "600001.SH", compressed=False, offset_ms=34)
+    assert 33969 not in full.seconds.values
+    assert 46779 not in full.seconds.values
+
+
+@pytest.mark.parametrize(
+    "wait,am_count,expected",
+    [
+        ([33909, 33939], 120, 9),
+        ([33909], 20, 10),  # Too few AM quotes.
+        ([33939], 120, 10),  # Missing the first static beat.
+        ([33909, 33940], 120, 10),  # Conflicting native phase.
+        ([], 120, 10),
+    ],
+)
+def test_sh_silent_lunch_requires_early_auction_evidence(wait, am_count, expected):
+    am = 34201 + 3 * np.arange(am_count)
+    stamps = [31510, 33901, 33903, *wait, *am, 41401, 46801, 54001]
+    frame = pd.DataFrame({"seconds": stamps, "_row_source": "reported"})
+    out = l2.prepare_snapshot_frame(frame, "600001.SH", offset_ms=34)
+    assert out.attrs["tdx_wait_phase"] == expected
+    assert out.seconds[out.seconds.between(33960, 34199)].tolist() == list(
+        range(33960 + expected, 34200, 30)
+    )
+    assert out.seconds[out.seconds.between(41404, 46799)].iloc[-1] == 46770 + expected
+    assert set(stamps[1:]).issubset(out.seconds.values)
+
+
+def test_sh_post_close_anchor_alone_cannot_overrule_the_trading_clock():
+    am = np.arange(34201, 34561, 3)
+    stamps = [31510, 33901, *am, 41401, 46801, 54001, 55809]
+    frame = pd.DataFrame({"seconds": stamps, "_row_source": "reported"})
+    nominal = l2.prepare_snapshot_frame(frame, "600001.SH", offset_ms=34)
+    assert nominal.attrs["tdx_wait_phase"] == 10
+    assert nominal.seconds.iloc[0] == 33130
+    assert nominal.seconds.iloc[-1] == 54070
+
+    # The first 09:25 static quote provides separate evidence without lunch.
+    frame.loc[len(frame)] = [33909, "reported"]
+    early = l2.prepare_snapshot_frame(frame, "600001.SH", offset_ms=34)
+    assert early.attrs["tdx_wait_phase"] == 9
+    assert early.seconds.iloc[0] == 33129
+    assert early.seconds.iloc[-3:].tolist() == [54010, 54040, 54069]
+    lunch = early.seconds[early.seconds.between(41404, 46799)]
+    assert len(lunch) == 179 and (lunch % 30 == 9).all()
+
+    full = l2.prepare_snapshot_frame(frame, "600001.SH", compressed=False, offset_ms=34)
+    assert full.attrs["tdx_wait_phase"] == 10
+    assert full.seconds.iloc[0] == 33130 and full.seconds.iloc[-1] == 54001
+
+
+def test_sh_auction_result_and_unstable_am_are_not_static_clock_evidence():
+    from ashare_daily.snapshot_clock import _sh_wait_phase
+
+    am = np.arange(34201, 34561, 3)
+    assert _sh_wait_phase(np.r_[33903, am, 41403], 4) == 4
+    am[:12] += 1
+    assert _sh_wait_phase(np.r_[33909, am, 41409], 10) == 10
+
+
+@pytest.mark.parametrize(
+    "anchors,first_minute,expected",
+    [
+        ([55809], [54009, 54039], [54009, 54039, 54069]),
+        ([55809], [54009, 54040], [54009, 54040, 54069]),
+        ([55809], [54009], [54009, 54039, 54069]),
+        ([55809], [], [54010, 54040, 54069]),
+        ([55809], [54010], [54010, 54040, 54069]),
+        ([55809], [54010, 54041], [54010, 54041, 54069]),
+        ([], [54010], [54010, 54040, 54070]),
+        ([55809, 55810], [54010], [54010, 54040, 54070]),
+    ],
+)
+def test_sh_post_close_anchor_preserves_reports_and_controls_idle_grid(
+    anchors, first_minute, expected
+):
+    am = np.arange(34201, 34561, 3)
+    stamps = [31510, 33909, *am, 41401, 41409, 46801, 54001]
+    stamps.extend([*first_minute, 54090, *anchors])
+    frame = pd.DataFrame(
+        {"seconds": stamps, "_row_source": "reported", "volume": 1, "price": stamps}
+    )
+    out = l2.prepare_snapshot_frame(frame, "600001.SH", offset_ms=34)
+    assert out.seconds.is_unique and out.seconds.is_monotonic_increasing
+    assert out.seconds[out.seconds >= 54000].tolist() == [54001, *expected, 54090]
+    reports = out[out._row_source.eq("reported") & out.seconds.ge(54000)]
+    assert reports.price.tolist() == [54001, *first_minute, 54090]
+    assert (out.loc[out._row_source.eq("clock"), "volume"] == 0).all()
+    early = anchors == [55809]
+    assert out.seconds.iloc[0] == (33129 if early else 33130)
+    lunch = out.seconds[out.seconds.between(41404, 46799)]
+    assert len(lunch) == 179
+    assert lunch.iloc[0] == 41409 and lunch.iloc[-1] == 46779
+    assert lunch.iloc[1] == (41439 if early else 41440)
+    assert set(am).issubset(out.seconds.values)
+
+
+def test_sh_lunch_endpoint_preserves_anchors_and_ignores_partial_grids():
+    from ashare_daily.snapshot_clock import _sh_lunch_endpoint
+
+    marks = np.array([46749, 46780])
+    assert _sh_lunch_endpoint(marks, 10, 9).tolist() == [46749, 46779]
+    assert marks.tolist() == [46749, 46780]
+    for grid in (np.array([]), np.array([46750]), np.array([46779])):
+        assert _sh_lunch_endpoint(grid, 10, 9) is grid
+    assert _sh_lunch_endpoint(marks, 10, 10) is marks
+
+
 def test_shanghai_preopen_cutoff_and_static_auction_clock():
     ticks = np.arange(33302, 33362, 3)
     frame = pd.DataFrame({"seconds": [31507, *ticks, 33910, 34198, 34202, 34232]})
     early = l2.prepare_snapshot_frame(frame, "600001.SH", offset_ms=504)
     late = l2.prepare_snapshot_frame(frame, "600001.SH", offset_ms=564)
+    delayed = l2.prepare_snapshot_frame(frame, "600001.SH", offset_ms=34)
+    full = l2.prepare_snapshot_frame(frame, "600001.SH", offset_ms=34, compressed=False)
+    assert 33127 in delayed.seconds.values
+    assert 33127 not in full.seconds.values
     assert 33127 not in early.seconds.values
     assert 33127 in late.seconds.values
     assert 33937 in late.seconds.values

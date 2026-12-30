@@ -17,6 +17,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
@@ -55,6 +56,7 @@ def build_daily(
     root: Path | None = None,
     datasets: list[str] | None = None,
     force: bool = False,
+    gbbq_path: str | Path | None = None,
 ) -> dict:
     date_str = str(date_str).replace("-", "")[:8]
     root = Path(root) if root else data_dir()
@@ -62,6 +64,49 @@ def build_daily(
     t0 = time.time()
     report: dict = {"date": date_str, "root": str(root), "datasets": {}}
     _check_trading_day(root, date_str)
+    rebuild = set()
+    l1_file = partition_path(root, "6_ml_datasets/l1_factors", date_str)
+    if not force and "l1" in datasets and l1_file.is_file():
+        attrs = pd.read_parquet(l1_file, columns=[]).attrs
+        changed = l1.changed_inputs(root, date_str, attrs)
+        if changed:
+            if partition_path(root, "6_ml_datasets/l1_l2_factors", date_str).exists():
+                raise ValueError(f"Rebuild L1, L1/L2 and dictionary together: {changed}")
+            rebuild.add("l1")
+            if "industry_input" in changed:
+                feature = partition_path(root, "6_ml_datasets/features_daily", date_str)
+                # Keep unmarked weekly features intact on an automatic retry.
+                if feature.is_file():
+                    sidecar = feature.with_name("provenance.json")
+                    meta = (
+                        json.loads(sidecar.read_text(encoding="utf-8"))
+                        if sidecar.is_file() else {}
+                    )
+                    if (
+                        meta.get("source") != "self_built_ashare_daily"
+                        or meta.get("sha256") != hashlib.sha256(feature.read_bytes()).hexdigest()
+                    ):
+                        raise ValueError("Changed industry but existing features are protected")
+                rebuild.add("features")
+                datasets = list(dict.fromkeys([*datasets, "features"]))
+    if not force:
+        # Keep downloaded partitions and successful retries intact. Dependencies
+        # may still be computed in memory for other missing outputs.
+        datasets = list(datasets)
+        for step, rel in (
+            ("technical", "5_technical_derived/technical_indicators"),
+            ("valuation", "5_technical_derived/valuation"),
+            ("sentiment", "5_technical_derived/market_sentiment"),
+            ("features", "6_ml_datasets/features_daily"),
+            ("l1", "6_ml_datasets/l1_factors"),
+        ):
+            path = partition_path(root, rel, date_str)
+            if step in datasets and step not in rebuild and path.is_file():
+                datasets.remove(step)
+                report["datasets"][path.parent.parent.name] = {
+                    "skipped": True,
+                    "rows": len(pd.read_parquet(path, columns=["symbol"])),
+                }
 
     # 1. index_daily
     if "index" in datasets:
@@ -81,14 +126,21 @@ def build_daily(
             log.info("adjusted daily %s already exists, skip (use --force to rewrite)", date_str)
             report["datasets"]["adjusted"] = {"rows": int(len(pd.read_parquet(b_path, columns=["symbol"]))), "skipped": True}
         else:
-            forward, backward = derive.ensure_adjusted_daily(root, date_str)
-            derive.write_partition(root, "1_kline_data/daily_forward", date_str, forward)
-            derive.write_partition(root, "1_kline_data/daily_backward", date_str, backward)
+            forward, backward = derive.ensure_adjusted_daily(
+                root, date_str, gbbq_path=gbbq_path
+            )
+            if force or not f_path.is_file():
+                derive.write_partition(root, "1_kline_data/daily_forward", date_str, forward)
+            if force or not b_path.is_file():
+                derive.write_partition(root, "1_kline_data/daily_backward", date_str, backward)
             report["datasets"]["adjusted"] = {
                 "forward_rows": len(forward), "backward_rows": len(backward), "seconds": round(time.time() - t, 2)
             }
 
     # shared history (contains target after adjusted step / existing official partitions)
+    if not set(datasets) - {"index", "adjusted"}:
+        report["elapsed_seconds"] = round(time.time() - t0, 2)
+        return report
     backward_hist = load_daily_range(
         root, "1_kline_data/daily_backward", date_str, lookback=320,
         columns=["symbol", "time", "open", "high", "low", "close", "volume", "amount"],
@@ -105,7 +157,12 @@ def build_daily(
     valuation_target = None
     if "valuation" in datasets or "features" in datasets or "l1" in datasets:
         t = time.time()
-        valuation_target = derive.compute_valuation(root, date_str)
+        if "valuation" in datasets or "valuation" not in report["datasets"]:
+            valuation_target = derive.compute_valuation(root, date_str)
+        else:
+            valuation_target = pd.read_parquet(
+                partition_path(root, "5_technical_derived/valuation", date_str)
+            )
         if "valuation" in datasets:
             derive.write_partition(root, "5_technical_derived/valuation", date_str, valuation_target)
             report["datasets"]["valuation"] = {"rows": len(valuation_target), "seconds": round(time.time() - t, 2)}
@@ -113,12 +170,17 @@ def build_daily(
     technical_target = None
     if "technical" in datasets or "features" in datasets:
         t = time.time()
-        technical_target = derive.compute_technical(
-            root, date_str,
-            backward_hist=backward_hist,
-            unadjusted_hist=unadjusted_hist,
-            index_hist=index_hist,
-        )
+        if "technical" in datasets or "technical_indicators" not in report["datasets"]:
+            technical_target = derive.compute_technical(
+                root, date_str,
+                backward_hist=backward_hist,
+                unadjusted_hist=unadjusted_hist,
+                index_hist=index_hist,
+            )
+        else:
+            technical_target = pd.read_parquet(
+                partition_path(root, "5_technical_derived/technical_indicators", date_str)
+            )
         if "technical" in datasets:
             derive.write_partition(root, "5_technical_derived/technical_indicators", date_str, technical_target)
             report["datasets"]["technical_indicators"] = {"rows": len(technical_target), "seconds": round(time.time() - t, 2)}
@@ -153,6 +215,9 @@ def build_daily(
             unadjusted_hist=unadjusted_hist,
             valuation_target=valuation_target,
         )
+        res.attrs["source"] = "self_built_ashare_daily"
+        res.attrs["concept_input"] = str(l1.concept_path(root, date_str).relative_to(root))
+        res.attrs["industry_input"] = str(l1.instrument_path(root, date_str).relative_to(root))
         derive.write_partition(root, "6_ml_datasets/l1_factors", date_str, res)
         report["datasets"]["l1_factors"] = {"rows": len(res), "seconds": round(time.time() - t, 2)}
 

@@ -9,10 +9,10 @@ plus benchmark indices for market/beta factors.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import time
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,35 +24,42 @@ from .factor_dictionary import COLUMN_FORMULA_OVERRIDES as FD_OVERRIDES
 from .factor_expr_np import (
     FactorEvaluatorNP,
     _cumsum_rolling,
+    _mp,
     _pd_rolling,
+    _sliding_op,
     _win,
     obs_shift,
 )
 from .fin_schema import REPO_ROOT, cache_dir, load_legacy_schemas
 
 log = logging.getLogger("ashare_daily.etf_factors")
-DEFAULT_LOOKBACK = 900
-HISTORY_DAYS = 1300
+# Zero selects every ETF bar through the requested session. Even a two-day
+# correlation retains pandas' prior rolling state, which breaks ties in a045.
+DEFAULT_LOOKBACK = 0
 DIRECT_SESSIONS = 320
 BENCHMARKS = ("000300.SH", "000905.SH")
 
 
 def _dq(path: Path) -> str:
-    return str(path).replace("\\", "/")
+    return path.as_posix().replace("'", "''")
 
 
 def etf_columns() -> list[str]:
     return list(load_legacy_schemas()["etf_factors"]["columns"])
 
 
-def _panel_cache_path(end_date: str, lookback: int) -> Path:
-    return cache_dir() / "etf_panel" / f"etf_panel_{end_date}_{lookback}.npz"
+def _panel_cache_path(
+    end_date: str, lookback: int, root: Path, adj_root: Path
+) -> Path:
+    source = f"{root.resolve()}\n{adj_root.resolve()}"
+    key = hashlib.sha256(source.encode()).hexdigest()[:16]
+    return cache_dir() / "etf_panel" / key / f"etf_panel_{end_date}_{lookback}.npz"
 
 
 def _default_adj_root(data_root: Path | None) -> Path:
     base = data_root if data_root else REPO_ROOT / "data" / "quantdb"
     official = base / "3_financial_data" / "etf_adjust_factors"
-    if official.is_dir() and any(official.glob("*.parquet")):
+    if data_root is not None or (official.is_dir() and any(official.glob("*.parquet"))):
         return official
     own = REPO_ROOT / "data" / "ashare_build" / "reference" / "3_financial_data" / "etf_adjust_factors"
     if own.is_dir() and any(own.glob("*.parquet")):
@@ -65,22 +72,28 @@ def _load_adj_matrix(
     adj_root: Path,
     idx: pd.DatetimeIndex,
     cols: pd.Index,
+    required_today: set[str],
 ) -> np.ndarray:
-    out = np.ones((len(idx), len(cols)), dtype=np.float64)
     if not adj_root.is_dir():
-        log.warning("etf adj root missing %s; using adj_factor=1", adj_root)
-        return out
-    glob = _dq(adj_root / "*.parquet")
-    try:
-        adj = con.execute(
-            f"SELECT Symbol AS symbol, time, adj_factor FROM read_parquet('{glob}')"
-        ).fetchdf()
-    except Exception as exc:  # noqa: BLE001
-        log.warning("etf adj load failed %s: %s; using adj_factor=1", adj_root, exc)
-        return out
-    if adj.empty:
-        return out
+        raise FileNotFoundError(f"missing ETF adjustment factors: {adj_root}")
+    adj = con.execute(
+        "SELECT Symbol AS symbol, time, adj_factor FROM read_parquet(?) "
+        "WHERE time <= ?",
+        [str(adj_root / "*.parquet"), idx[-1].to_pydatetime()],
+    ).fetchdf()
+    if adj.empty or adj["time"].max() < idx[-1]:
+        raise ValueError(f"ETF adjustment factors missing on {idx[-1]:%Y%m%d}")
+    if not (np.isfinite(adj["adj_factor"]) & (adj["adj_factor"] > 0)).all():
+        raise ValueError(f"invalid ETF adjustment factors in {adj_root}")
     adj["symbol"] = adj["symbol"].astype(str)
+    # A first listing may have no adjustment record yet. An established ETF
+    # cannot silently carry yesterday's factor across a missed ex-date.
+    missing = required_today - set(adj.loc[adj["time"] == idx[-1], "symbol"])
+    if missing:
+        raise ValueError(
+            f"missing {idx[-1]:%Y%m%d} adjustment for {len(missing)} ETFs: "
+            f"{sorted(missing)[:5]}"
+        )
     piv = (
         adj.pivot(index="time", columns="symbol", values="adj_factor")
         .reindex(index=idx, columns=cols)
@@ -99,12 +112,18 @@ def load_etf_panel(
     refresh: bool = False,
 ) -> Path:
     end_date = str(end_date).replace("-", "")[:8]
-    cache = _panel_cache_path(end_date, lookback)
+    if lookback < 0:
+        raise ValueError("lookback must be >= 0")
+    root = Path(data_root) if data_root else REPO_ROOT / "data" / "quantdb"
+    adj_dir = Path(adj_root) if adj_root else _default_adj_root(Path(data_root) if data_root else None)
+    cache = _panel_cache_path(end_date, lookback, root, adj_dir)
+    for rel in ("4_bond_etf/etf_kline", "1_kline_data/index_daily"):
+        path = root / rel / f"dt={end_date}" / "data.parquet"
+        if not path.is_file():
+            raise FileNotFoundError(path)
     if cache.is_file() and not refresh:
         return cache
     cache.parent.mkdir(parents=True, exist_ok=True)
-    root = Path(data_root) if data_root else REPO_ROOT / "data" / "quantdb"
-    adj_dir = Path(adj_root) if adj_root else _default_adj_root(Path(data_root) if data_root else None)
     con = duckdb.connect()
     try:
         kdir = root / "4_bond_etf" / "etf_kline"
@@ -113,7 +132,7 @@ def load_etf_panel(
             for p in kdir.glob("dt=*")
             if p.name[3:].isdigit() and p.name[3:] <= end_date
         )
-        dates = all_dates[-lookback:]
+        dates = all_dates[-lookback:] if lookback else all_dates
         start_date = dates[0]
         t0 = time.time()
         glob = _dq(kdir / "dt=*" / "data.parquet")
@@ -130,7 +149,9 @@ def load_etf_panel(
         idx = pd.to_datetime([f"{d[:4]}-{d[4:6]}-{d[6:]}" for d in dates])
         symbols = sorted(set(df["symbol"].astype(str)))
         cols = pd.Index(symbols)
-        adj = _load_adj_matrix(con, adj_dir, idx, cols)
+        active = set(df.loc[df["time"] == idx[-1], "symbol"])
+        prior = set(df.loc[df["time"] < idx[-1], "symbol"])
+        adj = _load_adj_matrix(con, adj_dir, idx, cols, active & prior)
         arrays: dict[str, Any] = {}
         for col in ["open", "high", "low", "close", "volume", "amount"]:
             piv = df.pivot(index="time", columns="symbol", values=col).reindex(
@@ -156,6 +177,8 @@ def load_etf_panel(
         for bench in BENCHMARKS:
             sub = bidx[bidx["symbol"].astype(str) == bench]
             sub = sub.set_index("time").reindex(idx)
+            if not np.isfinite(sub["close"].iloc[-1]):
+                raise ValueError(f"{end_date} missing benchmark close: {bench}")
             for col in ["open", "close"]:
                 arrays[f"B_{bench}_{col}"] = sub[col].to_numpy(dtype=np.float64)
         arrays["dates"] = np.array(dates)
@@ -163,6 +186,10 @@ def load_etf_panel(
         target = pd.read_parquet(
             kdir / f"dt={end_date}" / "data.parquet", columns=["symbol"]
         )
+        if target.empty or target["symbol"].isna().any() or target["symbol"].duplicated().any():
+            raise ValueError(f"{end_date} empty or invalid ETF universe")
+        if set(target["symbol"]) != set(cols[np.isfinite(arrays["W_close"][-1])]):
+            raise ValueError(f"{end_date} ETF closes do not match the target universe")
         arrays["target_symbols"] = np.array(sorted(set(target["symbol"].astype(str))))
         tmp = cache.with_suffix(".tmp.npz")
         np.savez_compressed(tmp, **arrays)
@@ -224,19 +251,15 @@ def _winsor_z_last(x: np.ndarray, p: float = 0.01) -> np.ndarray:
 
 
 def load_etf_variables(panel_npz: str | Path) -> tuple[dict[str, np.ndarray], list[str], list[str], list[str]]:
-    d = np.load(panel_npz, allow_pickle=True)
-    all_dates = [str(x) for x in d["dates"]]
+    d = np.load(panel_npz, allow_pickle=False)
+    dates = [str(x) for x in d["dates"]]
     symbols = [str(x) for x in d["symbols"]]
     targets = [str(x) for x in d["target_symbols"]]
-    end = datetime.strptime(all_dates[-1], "%Y%m%d")
-    cutoff = (end - timedelta(days=HISTORY_DAYS)).strftime("%Y%m%d")
-    start = int(np.searchsorted(np.asarray(all_dates), cutoff))
-    dates = all_dates[start:]
 
     def M(k: str) -> np.ndarray:
-        return np.asarray(d[k], dtype=np.float64)[start:]
+        return np.asarray(d[k], dtype=np.float64)
 
-    o, h, l, c = M("W_open"), M("W_high"), M("W_low"), M("W_close")
+    o, h, l, c = M("W_open"), M("W_high"), M("W_low"), M("W_close")  # noqa: E741
     v, amt = M("W_volume"), M("W_amount")
     adj = M("W_adj") if "W_adj" in d.files else np.ones_like(c)
     dc = obs_shift(c, 1)
@@ -263,10 +286,11 @@ def load_etf_variables(panel_npz: str | Path) -> tuple[dict[str, np.ndarray], li
     def b2(arr: np.ndarray) -> np.ndarray:
         return np.broadcast_to(arr[:, None], shape).copy()
 
-    b_c = b2(np.asarray(d["B_000905.SH_close"], dtype=np.float64)[start:])
-    b_o = b2(np.asarray(d["B_000905.SH_open"], dtype=np.float64)[start:])
+    b_c = b2(M("B_000905.SH_close"))
+    b_o = b2(M("B_000905.SH_open"))
     b_ret = b_c / obs_shift(b_c, 1) - 1.0
-    b300_c = b2(np.asarray(d["B_000300.SH_close"], dtype=np.float64)[start:])
+    b300_c = b2(M("B_000300.SH_close"))
+    d.close()
     b300_ret = b300_c / obs_shift(b300_c, 1) - 1.0
     adv = {w: _var_mean(A, w) for w in (5, 10, 15, 20, 30, 40, 50, 60, 80, 150, 180)}
     variables = {
@@ -291,7 +315,7 @@ def _make_observation_panel(
     vd: dict[str, np.ndarray], length: int = DIRECT_SESSIONS
 ) -> dict[str, np.ndarray]:
     """Cut the trading calendar first, then compact valid observations per ETF."""
-    o, h, l, c = vd["o"], vd["h"], vd["l"], vd["c"]
+    o, h, l, c = vd["o"], vd["h"], vd["l"], vd["c"]  # noqa: E741
     t, n = c.shape
     k = min(length, t)
     valid = (
@@ -310,7 +334,7 @@ def _make_observation_panel(
         out[ok] = arr[obs_idx[ok], flat_cols[ok]]
         return out
 
-    O, H, L, C = sample(o), sample(h), sample(l), sample(c)
+    O, H, L, C = sample(o), sample(h), sample(l), sample(c)  # noqa: E741
     V, AMT = sample(vd["v"]), sample(vd["amount"])
     dc = obs_shift(C, 1)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -353,7 +377,7 @@ def _formula_engine_inputs(
     values in float64 and casting afterwards differs by 1 ULP, which changes
     rank ties and comparisons on near-equal ETF prices.
     """
-    d = np.load(panel_npz, allow_pickle=True)
+    d = np.load(panel_npz, allow_pickle=False)
     all_dates = [str(x) for x in d["dates"]]
     start = len(all_dates) - len(vd["c"])
     if "W_adj" in d.files:
@@ -377,6 +401,7 @@ def _formula_engine_inputs(
         h32 = (raw["h"] * adj32).astype(np.float32)
         l32 = (raw["l"] * adj32).astype(np.float32)
         c32 = (raw["c"] * adj32).astype(np.float32)
+    d.close()
     v32 = np.asarray(vd["v"], dtype=np.float32)
     amt32 = np.asarray(vd["amount"], dtype=np.float32)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -404,8 +429,10 @@ def _formula_engine_inputs(
         )
 
     ma = {w: rolling_mean_f32(c32, w) for w in (5, 10, 20, 60)}
+    # ADV is a rolling expression over float32 amounts. Keep the mean at
+    # pandas precision for subsequent correlations and cross-sectional ranks.
     adv = {
-        w: rolling_mean_f32(amt32, w)
+        w: pd.DataFrame(amt32).rolling(w, w // 2 + 1).mean().to_numpy()
         for w in (5, 10, 15, 20, 30, 40, 50, 60, 80, 150, 180)
     }
     tr32 = np.maximum.reduce(
@@ -477,7 +504,7 @@ def _direct_columns(
 ) -> dict[str, np.ndarray]:
     """Compute non-DSL / missing-from-V5 columns as last-row vectors."""
     obs = _make_observation_panel(vd)
-    o, h, l, c, v = obs["o"], obs["h"], obs["l"], obs["c"], obs["v"]
+    o, h, l, c, v = obs["o"], obs["h"], obs["l"], obs["c"], obs["v"]  # noqa: E741
     amt, ret, dc, tr = obs["amount"], obs["ret"], obs["dc"], obs["tr"]
     valid = obs["valid"]
     last = lambda arr: np.asarray(arr[-1], dtype=np.float64).copy()  # noqa: E731
@@ -496,9 +523,11 @@ def _direct_columns(
     out["pos_close_20"] = last((c - mn20) / (mx20 - mn20))
     out["pos_dist_high_250"] = last(c / _roll_max(c, 250, 120) - 1.0)
     out["pos_dist_low_250"] = last(c / _roll_min(c, 250, 120) - 1.0)
-    flag_hi = np.where(np.isfinite(c), (c >= _roll_max(c, 20)).astype(float), np.nan)
-    flag_hi = np.where(np.isfinite(_roll_max(c, 20)), flag_hi, np.nan)
-    out["pos_high_days_20"] = last(obs_shift(_roll_sum(flag_hi, 20), 1))
+    # A complete set of twenty *prior* observations is required. The high
+    # indicator is false while its own moving maximum is still warming up.
+    flag_hi = np.where(valid, (c >= _roll_max(c, 20)).astype(float), np.nan)
+    highs = _cumsum_rolling(flag_hi, 20, "sum", min_periods=20)
+    out["pos_high_days_20"] = last(obs_shift(highs, 1))
     up = np.where(
         np.isfinite(c),
         np.where(np.isfinite(dc), (c > dc).astype(float), 0.0),
@@ -577,7 +606,7 @@ def _direct_columns(
     md = _roll_mean(np.abs(typ - typ_ma), 20)
     out["tech_cci_20"] = last((typ - typ_ma) / (0.015 * md))
     # ADX14 (Wilder smoothing via pandas ewm alpha=1/14 on observation panel)
-    hd, ld, cd = pd.DataFrame(h), pd.DataFrame(l), pd.DataFrame(c)
+    hd, ld = pd.DataFrame(h), pd.DataFrame(l)
     up_move = hd.diff().to_numpy()
     dn_move = (-ld.diff()).to_numpy()
     plus_dm = np.where(
@@ -609,7 +638,8 @@ def _direct_columns(
         ag = _obs_ewm(gain, 1.0 / span)
         al = _obs_ewm(loss, 1.0 / span)
         with np.errstate(divide="ignore", invalid="ignore"):
-            out[f"tech_rsi_{span}"] = last(100.0 - 100.0 / (1.0 + ag / al))
+            ratio = ag / np.where(al > 0, al, np.nan)
+            out[f"tech_rsi_{span}"] = last(100.0 - 100.0 / (1.0 + ratio))
     # KDJ (9-day RSV, span=3 ewm)
     hh9 = pd.DataFrame(h).rolling(9, min_periods=1).max().to_numpy(dtype=np.float64)
     ll9 = pd.DataFrame(l).rolling(9, min_periods=1).min().to_numpy(dtype=np.float64)
@@ -640,6 +670,8 @@ def _direct_columns(
 
     # cross-section ranks / z over the target ETF universe
     mask = np.ones(c.shape[1], dtype=bool) if target_mask is None else target_mask
+    # First listings enter the formula universe but have no direct row yet.
+    direct_mask = mask & (valid.sum(axis=0) >= 2)
     def rank_last(values: np.ndarray) -> np.ndarray:
         s = pd.Series(np.where(mask, values, np.nan), dtype="float64")
         return s.rank(pct=True).to_numpy(dtype=np.float64)
@@ -647,7 +679,7 @@ def _direct_columns(
     def winsor_z_last(values: np.ndarray, p: float = 0.01) -> np.ndarray:
         # Padding the reduction with inactive funds changes the summation order.
         out_z = np.full(values.shape, np.nan)
-        out_z[mask] = _winsor_z_last(values[mask], p)
+        out_z[direct_mask] = _winsor_z_last(values[direct_mask], p)
         return out_z
 
     log_amt20 = np.log(_roll_mean(amt, 20))
@@ -855,6 +887,53 @@ ETF_EXTRA_FORMULAS: dict[str, str] = {
 }
 
 
+def _weighted_add(total: np.ndarray, x: np.ndarray, weight: int) -> np.ndarray:
+    """Accumulate a small integer weight with one rounding for the ETF dot tail.
+
+    Split the multiplicand (Dekker) and recover the addition error (TwoSum).
+    The weights are small exact integers, so neither half-product needs a
+    second split. This keeps the rank calculation portable on Python 3.11,
+    where math.fma is unavailable.
+    """
+    scaled = x * (2**27 + 1)
+    high = scaled - (scaled - x)
+    product = x * weight
+    product_error = (high * weight - product) + (x - high) * weight
+    result = total + product
+    part = result - total
+    add_error = (total - (result - part)) + (product - part)
+    return result + (product_error + add_error)
+
+
+def _long_linear_decay(x: np.ndarray, window: int) -> np.ndarray:
+    """Preserve the reduction order before the outer time rank in a101_094.
+
+    Summing in a different order can move two equal 19-session weighted
+    ranks one ULP apart and change the following three-session percentile.
+    Use four partial sums for complete 16-value blocks and a fused tail.
+    """
+    weights = np.arange(1, window + 1, dtype=np.float64)
+    stop = window - window % 16
+
+    def reduce_window(values, valid):
+        v = np.where(valid, values, 0.0)
+        lanes = np.zeros((*v.shape[:2], 4), dtype=np.float64)
+        for i in range(0, stop, 4):
+            lanes += v[..., i : i + 4] * weights[i : i + 4]
+        pairs = lanes[..., :2] + lanes[..., 2:]
+        total = pairs[..., 0] + pairs[..., 1]
+        for i in range(stop, window):
+            total = _weighted_add(total, v[..., i], i + 1)
+        denominator = np.where(valid, weights, 0.0).sum(axis=2)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return total / denominator
+
+    return _sliding_op(
+        np.asarray(x, dtype=np.float64), window, reduce_window,
+        full=False, min_periods=_mp(window),
+    )
+
+
 class _ETFFactorEvaluator(FactorEvaluatorNP):
     """ETF formula evaluator with native float32 variable semantics.
 
@@ -888,6 +967,34 @@ class _ETFFactorEvaluator(FactorEvaluatorNP):
 
     def _call_uncached(self, fname, args):
         f = fname.lower()
+        if f == "decay_linear" and _win(args[1]) >= 16:
+            return _long_linear_decay(args[0], _win(args[1]))
+        if f == "delta":
+            x = np.asarray(args[0])
+            return x - self._call_uncached("ref", args)
+        if f in {"corr", "correlation"}:
+            # The zero-variance mask uses each input's rolling history, not
+            # just the paired observations used by pandas' Pearson kernel.
+            # A missing coefficient otherwise stays missing during DECAY.
+            w = _win(args[2])
+            mp = max(2, w // 2 + 1)
+            x, y = pd.DataFrame(args[0]), pd.DataFrame(args[1])
+            roll = x.rolling(w, mp)
+            corr = roll.corr(y)
+            zero = (roll.std() == 0) | (y.rolling(w, mp).std() == 0)
+            # Infinite ratios from zero paired variance count as zero. Keep
+            # genuine NaNs (missing pairs) distinct, including before rank.
+            return corr.mask(zero | np.isinf(corr), 0.0).to_numpy()
+        if f in {"ar", "br"}:
+            opn, close, high, low, window = args
+            anchor = opn if f == "ar" else self._call_uncached("ref", [close, 1])
+            up, down = high - anchor, anchor - low
+            if f == "br":
+                up, down = np.maximum(up, 0), np.maximum(down, 0)
+            num = self._call_uncached("sum", [up, window])
+            den = self._call_uncached("sum", [down, window])
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return num / den * 100
         if f in {"ref", "delay"}:
             x = np.asarray(args[0])
             dtype = (
@@ -918,6 +1025,8 @@ class _ETFFactorEvaluator(FactorEvaluatorNP):
         if f == "power":
             x = np.asarray(args[0])
             p0 = float(args[1])
+            if p0 == 2:
+                return np.square(x)
             if p0.is_integer():
                 return np.power(x, p0)
             with np.errstate(invalid="ignore"):
@@ -985,7 +1094,8 @@ def compute_etf_factor_arrays(
                 arr = np.full(len(symbols), float(res))
             if arr.dtype == np.bool_:
                 arr = arr.astype(np.float64)
-            results[col] = np.asarray(arr, dtype=np.float64)
+            # A view of the final row would retain every full history matrix.
+            results[col] = np.array(arr, dtype=np.float64, copy=True)
         except Exception as exc:  # noqa: BLE001
             errors[col] = f"{type(exc).__name__}: {exc}"
     return results, errors, vd, dates, symbols
@@ -1052,20 +1162,22 @@ def build_etf_factor_snapshot(
 ) -> dict[str, Any]:
     end_date = str(end_date).replace("-", "")[:8]
     t0 = time.time()
-    cache = _panel_cache_path(end_date, lookback)
-    if panel_refresh or not cache.is_file():
-        panel_path = load_etf_panel(
-            end_date,
-            lookback=lookback,
-            data_root=data_root,
-            adj_root=adj_root,
-            refresh=panel_refresh,
-        )
-    else:
-        panel_path = cache
+    panel_path = load_etf_panel(
+        end_date,
+        lookback=lookback,
+        data_root=data_root,
+        adj_root=adj_root,
+        refresh=panel_refresh,
+    )
     out, errors, covered = compute_etf_frame(panel_path, cache_size=cache_size)
     out_path = None
     if write:
+        expected = len(etf_columns()) - 9
+        if errors or covered != expected or out.empty:
+            raise ValueError(
+                f"incomplete ETF snapshot {end_date}: {covered}/{expected} "
+                f"features, rows={len(out)}, errors={dict(list(errors.items())[:5])}"
+            )
         base = (
             Path(out_root) / "6_ml_datasets" / "etf_factors"
             if out_root
@@ -1096,7 +1208,10 @@ def main() -> int:
     ap.add_argument("--out-root", default="")
     ap.add_argument("--data-root", default="")
     ap.add_argument("--adj-root", default="")
-    ap.add_argument("--lookback", type=int, default=DEFAULT_LOOKBACK)
+    ap.add_argument(
+        "--lookback", type=int, default=DEFAULT_LOOKBACK,
+        help="Trading sessions to retain, 0 for all ETF history (default)",
+    )
     ap.add_argument("--cache-size", type=int, default=32)
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--refresh-panel", action="store_true")

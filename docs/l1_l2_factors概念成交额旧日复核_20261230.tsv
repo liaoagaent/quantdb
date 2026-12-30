@@ -1,0 +1,197 @@
+day	daily_rows	reference_rows	status	source	flat	blocks48	fixed	introduced
+20260521	5189	5188	unmatched_universe					
+20260522	5191	5190	unmatched_universe					
+20260525	5191	5190	unmatched_universe					
+20260526	5191	5190	unmatched_universe					
+20260527	5191	5190	unmatched_universe					
+20260528	5191	5190	unmatched_universe					
+20260529	5194	5189	unmatched_universe					
+20260601	5192	5187	unmatched_universe					
+20260602	5191	5186	unmatched_universe					
+20260603	5195	5190	unmatched_universe					
+20260604	5195	5190	unmatched_universe					
+20260605	5200	5192	unmatched_universe					
+20260608	5198	5190	unmatched_universe					
+20260609	5199	5191	unmatched_universe					
+20260610	5195	5188	unmatched_universe					
+20260611	5193	5186	unmatched_universe					
+20260612	5195	5187	unmatched_universe					
+20260615	5190	5182	unmatched_universe					
+20260616	5195	5187	unmatched_universe					
+20260617	5191	5183	unmatched_universe					
+20260618	5188	5180	unmatched_universe					
+20260622	5194	5183	unmatched_universe					
+20260623	5198	5187	unmatched_universe					
+20260624	5197	5186	unmatched_universe					
+20260625	5196	5185	unmatched_universe					
+20260626	5195	5186	unmatched_universe					
+20260629	5189	5182	unmatched_universe					
+20260630	5189	5182	unmatched_universe					
+20260701	5192	5185	unmatched_universe					
+20260702	5197	5190	unmatched_universe					
+20260703	5194	5189	unmatched_universe					
+20260706	5194	5190	unmatched_universe					
+20260707	5194	5190	unmatched_universe					
+20260708	5194	5190	unmatched_universe					
+20260709	5194	5190	unmatched_universe					
+20260710	5194	5191	unmatched_universe					
+20260713	5197	5194	unmatched_universe					
+20260714	5197	5196	unmatched_universe					
+20260715	5198	5197	unmatched_universe					
+20260716	5197	5196	unmatched_universe					
+20260717	5195	5195	scored	supplemented	5189	5189	0	0
+20260717	5195	5195	scored	local	5188	5188	0	0
+20260720	5197	5197	scored	supplemented	5177	5196	0	19
+20260720	5197	5197	scored	local	5178	5196	0	18
+20260721	5198	5198	scored	supplemented	5197	5197	0	0
+20260721	5198	5198	scored	local	5197	5197	0	0
+20260722	5198	5198	scored	supplemented	5198	5198	0	0
+20260722	5198	5198	scored	local	5198	5198	0	0
+20260723	5198	5198	scored	supplemented	5178	5190	0	12
+20260723	5198	5198	scored	local	5179	5190	0	11
+20260724	5197	5197	scored	supplemented	5177	5177	0	0
+20260724	5197	5197	scored	local	5178	5178	0	0
+20260727	5193	5193	scored	supplemented	5173	5173	0	0
+20260727	5193	5193	scored	local	5174	5174	0	0
+20260728	5194	5194	scored	supplemented	5174	5174	0	0
+20260728	5194	5194	scored	local	5175	5175	0	0
+20260729	5193	5193	scored	supplemented	5173	5186	0	13
+20260729	5193	5193	scored	local	5174	5187	0	13
+20260730	5197	5197	scored	supplemented	5177	5189	0	12
+20260730	5197	5197	scored	local	5178	5189	0	11
+20260731	5197	5197	scored	supplemented	5177	5192	0	15
+20260731	5197	5197	scored	local	5178	5192	0	14
+20260803	5197	5197	scored	supplemented	5192	5178	14	0
+20260803	5197	5197	scored	local	5193	5179	14	0
+20260804	5197	5197	scored	supplemented	5177	5177	0	0
+20260804	5197	5197	scored	local	5178	5178	0	0
+20260805	5199	5199	scored	supplemented	5199	5199	0	0
+20260805	5199	5199	scored	local	5199	5199	0	0
+20260806	5200	5200	scored	supplemented	5180	5180	0	0
+20260806	5200	5200	scored	local	5181	5181	0	0
+20260807	5202	5202	scored	supplemented	5182	5186	0	4
+20260807	5202	5202	scored	local	5183	5186	0	3
+20260810	5205	5205	scored	supplemented	5185	5185	0	0
+20260810	5205	5205	scored	local	5186	5186	0	0
+20260811	5205	5205	scored	supplemented	5198	5204	0	6
+20260811	5205	5205	scored	local	5197	5204	0	7
+20260812	5204	5204	scored	supplemented	5204	5184	20	0
+20260812	5204	5204	scored	local	5204	5185	19	0
+20260813	5205	5205	scored	supplemented	5185	5194	0	9
+20260813	5205	5205	scored	local	5186	5194	0	8
+20260814	5205	5205	scored	supplemented	5185	5197	0	12
+20260814	5205	5205	scored	local	5186	5197	0	11
+20260817	5203	5203	scored	supplemented	5195	5195	0	0
+20260817	5203	5203	scored	local	5195	5195	0	0
+20260818	5204	5204	scored	supplemented	5184	5196	0	12
+20260818	5204	5204	scored	local	5185	5196	0	11
+20260819	5204	5204	scored	supplemented	5184	5184	0	0
+20260819	5204	5204	scored	local	5185	5185	0	0
+20260820	5204	5204	scored	supplemented	5184	5184	0	0
+20260820	5204	5204	scored	local	5185	5185	0	0
+20260821	5205	5205	scored	supplemented	5198	5185	13	0
+20260821	5205	5205	scored	local	5197	5186	11	0
+20260824	5207	5207	scored	supplemented	5187	5187	0	0
+20260824	5207	5207	scored	local	5188	5188	0	0
+20260825	5208	5208	scored	supplemented	5188	5204	0	16
+20260825	5208	5208	scored	local	5189	5203	0	14
+20260826	5209	5209	scored	supplemented	5189	5206	0	17
+20260826	5209	5209	scored	local	5190	5206	0	16
+20260827	5209	5209	scored	supplemented	5189	5205	0	16
+20260827	5209	5209	scored	local	5190	5204	0	14
+20260828	5208	5208	scored	supplemented	5189	5189	0	0
+20260828	5208	5208	scored	local	5190	5190	0	0
+20260831	5206	5206	scored	supplemented	5187	5199	0	12
+20260831	5206	5206	scored	local	5188	5199	0	11
+20260901	5207	5207	scored	supplemented	5188	5188	0	0
+20260901	5207	5207	scored	local	5189	5189	0	0
+20260902	5208	5208	scored	supplemented	5189	5205	0	16
+20260902	5208	5208	scored	local	5190	5205	0	15
+20260903	5209	5209	scored	supplemented	5204	5204	0	0
+20260903	5209	5209	scored	local	5203	5203	0	0
+20260904	5207	5207	scored	supplemented	5188	5203	0	15
+20260904	5207	5207	scored	local	5189	5203	0	14
+20260907	5207	5207	scored	supplemented	5188	5188	0	0
+20260907	5207	5207	scored	local	5189	5189	0	0
+20260908	5207	5207	scored	supplemented	5188	5188	0	0
+20260908	5207	5207	scored	local	5189	5189	0	0
+20260909	5207	5207	scored	supplemented	5188	5188	0	0
+20260909	5207	5207	scored	local	5189	5189	0	0
+20260910	5207	5206	unmatched_universe					
+20260911	5207	5207	scored	supplemented	5201	5201	0	0
+20260911	5207	5207	scored	local	5200	5200	0	0
+20260914	5207	5207	scored	supplemented	5207	5206	1	0
+20260914	5207	5207	scored	local	5207	5205	2	0
+20260915	5205	5205	scored	supplemented	5186	5186	0	0
+20260915	5205	5205	scored	local	5187	5187	0	0
+20260916	5221	5220	unmatched_universe					
+20260917	5221	5220	unmatched_universe					
+20260918	5222	5220	unmatched_universe					
+20260921	5221	5220	unmatched_universe					
+20260922	5222	5220	unmatched_universe					
+20260923	5222	5220	unmatched_universe					
+20260924	5223	5220	unmatched_universe					
+20260928	5223	5220	unmatched_universe					
+20260929	5223	5220	unmatched_universe					
+20260930	5224	5220	unmatched_universe					
+20261008	5224	5220	unmatched_universe					
+20261009	5225	5220	unmatched_universe					
+20261012	5224	5220	unmatched_universe					
+20261013	5225	5220	unmatched_universe					
+20261014	5225	5220	unmatched_universe					
+20261015	5226	5220	unmatched_universe					
+20261016	5226	5220	unmatched_universe					
+20261019	5225	5218	unmatched_universe					
+20261020	5224	5218	unmatched_universe					
+20261021	5224	5218	unmatched_universe					
+20261022	5225	5218	unmatched_universe					
+20261023	5224	5217	unmatched_universe					
+20261026	5224	5217	unmatched_universe					
+20261027	5224	5217	unmatched_universe					
+20261028	5223	5216	unmatched_universe					
+20261029	5223	5216	unmatched_universe					
+20261030	5223	5216	unmatched_universe					
+20261102	5223	5216	unmatched_universe					
+20261103	5224	5216	unmatched_universe					
+20261104	5224	5216	unmatched_universe					
+20261105	5224	5217	unmatched_universe					
+20261106	5224	5217	unmatched_universe					
+20261109	5224	5218	unmatched_universe					
+20261110	5225	5218	unmatched_universe					
+20261111	5225	5218	unmatched_universe					
+20261112	5225	5218	unmatched_universe					
+20261113	5224	5218	unmatched_universe					
+20261116	5224	5219	unmatched_universe					
+20261117	5224	5219	unmatched_universe					
+20261118	5224	5219	unmatched_universe					
+20261119	5224	5219	unmatched_universe					
+20261120	5224	5220	unmatched_universe					
+20261123	5224	5220	unmatched_universe					
+20261124	5224	5221	unmatched_universe					
+20261125	5224	5221	unmatched_universe					
+20261126	5225	5221	unmatched_universe					
+20261127	5224	5221	unmatched_universe					
+20261130	5224	5221	unmatched_universe					
+20261201	5224	5222	unmatched_universe					
+20261202	5225	5222	unmatched_universe					
+20261203	5225	5222	unmatched_universe					
+20261204	5224	5224	scored	supplemented	5149	5149	0	0
+20261204	5224	5224	scored	local	5161	5161	0	0
+20261207	5224	5224	scored	supplemented	5164	5211	0	47
+20261207	5224	5224	scored	local	5171	5212	0	41
+20261208	5225	5225	scored	supplemented	5166	5166	0	0
+20261208	5225	5225	scored	local	5173	5173	0	0
+20261209	5225	5225	scored	supplemented	5157	5157	0	0
+20261209	5225	5225	scored	local	5165	5165	0	0
+20261210	5226	5226	scored	supplemented	5160	5215	0	55
+20261210	5226	5226	scored	local	5168	5214	0	46
+20261211	5224	5224	scored	supplemented	5146	5146	0	0
+20261211	5224	5224	scored	local	5161	5161	0	0
+20261214	5223	5223	scored	supplemented	5130	5130	0	0
+20261214	5223	5223	scored	local	5150	5150	0	0
+20261215	5223	5223	scored	supplemented	5075	5075	0	0
+20261215	5223	5223	scored	local	5131	5131	0	0
+20261216	5223	5223	scored	supplemented	5075	5205	0	130
+20261216	5223	5223	scored	local	5133	5212	0	79
+20261217	5223	5223	scored	supplemented	5189	5189	0	0
+20261217	5223	5223	scored	local	5205	5205	0	0

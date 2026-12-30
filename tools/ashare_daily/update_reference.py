@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ashare_daily.common import data_dir  # noqa: E402
 from ashare_daily.reference_update import (  # noqa: E402
     ALL_SELF_UPDATE_DATASETS,
+    reference_issues,
     update_reference_datasets,
 )
 from ashare_daily.tdx_fin import DEFAULT_GPCW_DIR  # noqa: E402
@@ -113,12 +114,13 @@ def main() -> int:
         cache_size=args.cache_size,
         force_factor_snapshots=args.force_factor_snapshots,
     )
+    report["issues"] = reference_issues(report["datasets"])
     if args.out_json:
         out = Path(args.out_json)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 1 if report["datasets"].get("factor_dictionary", {}).get("error") else 0
+    return int(bool(report["issues"]))
 
 
 if __name__ == "__main__":

@@ -98,6 +98,12 @@ def _events(tck, bid, new, valid, price, size):
 
 def clock_offset(at, volumes, marks, printed):
     """Fit a single intra-second clock offset to continuous trade intervals."""
+    best = clock_candidates(at, volumes, marks, printed)
+    return None if best is None else best[(len(best) - 1) // 2]
+
+
+def clock_candidates(at, volumes, marks, printed):
+    """Keep the full set of equally supported millisecond cuts."""
     if len(at) < 2:
         return None
     pos = volumes.searchsorted(printed)
@@ -114,8 +120,7 @@ def clock_offset(at, volumes, marks, printed):
     votes = (np.bincount(lo, minlength=3001) - np.bincount(hi, minlength=3001)).cumsum()
     if votes.max() < len(rows) / 2:
         return None
-    best = np.flatnonzero(votes == votes.max())
-    return best[(len(best) - 1) // 2]
+    return np.flatnonzero(votes == votes.max())
 
 
 def _locate(states, raw, target, *, times=None, quote_ms=None):
@@ -323,6 +328,127 @@ def _live_depth(events, cut, bid):
     return levels[live[:10]] / 10000, quantity[live[:10]]
 
 
+def _sz_clock_interval(times, marks, raw, states, offset):
+    """Intersection of the observed event-cut intervals, in milliseconds.
+
+    This only refines an already fitted offset. Refuse the entire refinement
+    if any continuous-session record disagrees with the replayed totals.
+    """
+    valid = ((marks >= 34200000) & (marks < 41400000)) | (
+        (marks >= 46800000) & (marks < 53820000)
+    )
+    reported = marks[valid]
+    if len(reported) < 100 or (np.diff(marks) < 0).any():
+        return None
+    cuts = times.searchsorted(reported + offset, "right")
+    if not np.array_equal(states[cuts], raw[valid]):
+        return None
+    left, right = cuts > 0, cuts < len(times)
+    if not left.any() or not right.any():
+        return None
+    lo = int((times[cuts[left] - 1] - reported[left]).max())
+    hi = int((times[cuts[right]] - reported[right]).min())
+    if not 0 <= lo <= offset < hi <= 3000:
+        return None
+    return lo, hi
+
+
+def _agrees_with_depth(snap, row, sides, cut):
+    for side, events in zip(("bid", "ask"), sides, strict=True):
+        depth = _live_depth(events, cut, side == "bid")
+        if depth is None:
+            return False
+        px, qty = depth
+        for k in range(10):
+            if snap[f"{side}_price{k + 1}"].iat[row] != (px[k] if k < len(px) else 0):
+                return False
+            if snap[f"{side}_vol{k + 1}"].iat[row] != (qty[k] if k < len(qty) else 0):
+                return False
+    return True
+
+
+def _visible_count_change(snap, row, sides, start, mid):
+    """Check for replacements that changed order counts at several visible levels."""
+    if mid - start < 5:
+        return False
+    for side, (index, price, change) in zip(("bid", "ask"), sides, strict=True):
+        a, b = index.searchsorted([start, mid])
+        if b - a != mid - start:
+            continue
+        px, qty = price[a:b], change[a:b]
+        if (qty == 0).any() or np.sign(qty).sum() == 0:
+            continue
+        levels = np.unique(px)
+        if len(levels) < 2:
+            continue
+        visible = {snap[f"{side}_price{j}"].iat[row] for j in range(1, 11)}
+        if all(
+            p > 0 and p / 10000 in visible and qty[px == p].sum() == 0 for p in levels
+        ):
+            return True
+    return False
+
+
+def _verified_sz_cuts(snap, times, marks, offset, states, raw, sides, existing):
+    """Recover one changed slot bounded by exact native books.
+
+    A suppressed static interval may surround a lost update. Every possible
+    offset must give identical cuts at both anchors and every interior slot.
+    Require exactly one interior slot with events. A move between prices can
+    change depth even when both side totals remain unchanged.
+    """
+    left, right = marks[:-1], marks[1:]
+    span = right - left
+    same_session = ((left >= 34200000) & (right < 41400000)) | (
+        (left >= 46800000) & (right < 53820000)
+    )
+    gaps = np.flatnonzero(
+        same_session
+        & (span >= 6000)
+        & (span < 60000)
+        & (left % 3000 == 0)
+        & (right % 3000 == 0)
+    )
+    if not len(gaps):
+        return []
+    bounds = _sz_clock_interval(times, marks, raw, states, offset)
+    if bounds is None:
+        return []
+    lo, hi = bounds
+    # Flatten the variable-length grids. Empty intervals must stay empty
+    # across the full uncertainty window, even before the first event.
+    lengths = span[gaps] // 3000 + 1
+    starts = lengths.cumsum() - lengths
+    group = np.repeat(np.arange(len(gaps)), lengths)
+    slot = np.arange(len(group)) - starts[group]
+    stamps = marks[gaps[group]] + 3000 * slot
+    cuts = times.searchsorted(stamps + lo, "right")
+    stable = cuts == times.searchsorted(stamps + hi - 1, "right")
+    certain = np.logical_and.reduceat(stable, starts)
+    event = (slot > 0) & (slot < lengths[group] - 1) & (np.diff(cuts, prepend=0) > 0)
+    unique = np.add.reduceat(event, starts) == 1
+    result = []
+    for i in np.flatnonzero(event & (certain & unique)[group]):
+        k = group[i]
+        previous = gaps[k]
+        second = int(stamps[i] // 1000)
+        if second in existing:
+            continue
+        start, mid, end = cuts[starts[k]], cuts[i], cuts[starts[k] + lengths[k] - 1]
+        if not _agrees_with_depth(
+            snap, previous, sides, start
+        ) or not _agrees_with_depth(snap, previous + 1, sides, end):
+            continue
+        if (
+            np.array_equal(states[start], states[mid])
+            and _agrees_with_depth(snap, previous, sides, mid)
+            and not _visible_count_change(snap, previous, sides, start, mid)
+        ):
+            continue
+        result.append((previous, second, mid))
+    return result
+
+
 def _restore_quote(snap, previous, second, cut, sides, states, trade, price):
     row = snap.iloc[previous].to_dict()
     row["seconds"] = float(second)
@@ -364,7 +490,12 @@ def recover_shares(snap, tck, img, seconds, *, sz_updates=None):
     states[1:, 0] = np.where(trade, size, 0).cumsum()
     raw = img[list(_TOTALS)].to_numpy(dtype=np.int64)
     marks = np.rint(snap.seconds.to_numpy() * 1000).astype(np.int64)
-    offset = clock_offset(times[trade], states[1:, 0][trade], marks, raw[:, 0])
+    valid_total = np.ones(len(raw), dtype=bool)
+    if "totals_valid_2" in img:
+        valid_total = img["totals_valid_2"].to_numpy(dtype=bool)
+    offset = clock_offset(
+        times[trade], states[1:, 0][trade], marks[valid_total], raw[valid_total, 0]
+    )
     if offset is None:
         return
     sides = []
@@ -377,11 +508,58 @@ def recover_shares(snap, tck, img, seconds, *, sz_updates=None):
         states[:, j] = states[:, j].cumsum()
         sides.append(events)
 
+    # With all twenty sizes supplied, fitting the clock and detecting missing
+    # Shenzhen updates are still necessary. Reconstructing each size is not.
+    flags = [
+        f"{side}_shares_valid_{i}" for side in ("bid", "ask") for i in range(1, 11)
+    ]
+    complete = flags[0] in img and img[flags].to_numpy(dtype=bool).all()
+    if not complete:
+        _recover_lots(snap, img, times, marks, states, raw, offset, valid_total, sides)
+    if sz_updates is not None:
+        books = [(_price_grid(snap, side), None, None) for side in ("bid", "ask")]
+        cuts = _missing_sz_cuts(times, marks, offset, states, raw, new, sides, books)
+        if complete and all(
+            f"totals_valid_{j}" in img and img[f"totals_valid_{j}"].all()
+            for j in (2, 3, 4)
+        ):
+            cuts.extend(
+                _verified_sz_cuts(
+                    snap,
+                    times,
+                    marks,
+                    offset,
+                    states,
+                    raw,
+                    sides,
+                    {s for _, s, _ in cuts},
+                )
+            )
+        for previous, second, at in cuts:
+            row = _restore_quote(
+                snap, previous, second, at, sides, states, trade, price
+            )
+            if row is not None:
+                sz_updates.append(row)
+    return offset
+
+
+def _price_grid(snap, side):
+    prices = snap[[f"{side}_price{i}" for i in range(1, 11)]].to_numpy()
+    return np.rint(prices * 10000).astype(np.int64)
+
+
+def _recover_lots(snap, img, times, marks, states, raw, offset, valid_total, sides):
     target = times.searchsorted(marks + offset, "right")
     cut, matched = _locate(states, raw, target, times=times, quote_ms=marks + offset)
     # SZ auction snapshots omit total outstanding quantities. In this case
     # use the fitted clock, with both indicative lots checked below.
-    missing = (raw[:, 1:] == 0).all(axis=1)
+    missing = (raw[:, 1:] == 0).all(axis=1) & valid_total
+    if "totals_valid_3" in img:
+        matched &= (
+            valid_total
+            & img[["totals_valid_3", "totals_valid_4"]].all(axis=1).to_numpy()
+        )
     cut[missing] = target[missing]
     auction = (snap.bid_price1 == snap.ask_price1) & (snap.bid_price1 > 0)
     call = np.flatnonzero(auction & (matched | missing))
@@ -389,12 +567,18 @@ def recover_shares(snap, tck, img, seconds, *, sz_updates=None):
     amounts = []
     books = []
     columns = []
+    exact = {}
     for side, events in zip(("bid", "ask"), sides, strict=True):
-        prices = snap[[f"{side}_price{i}" for i in range(1, 11)]].to_numpy()
-        levels = np.rint(prices * 10000).astype(np.int64)
-        volume = _depth(events, levels, cut, len(tck) + 1)
+        levels = _price_grid(snap, side)
+        volume = _depth(events, levels, cut, len(times) + 1)
         cols = [f"{side}_vol{i}" for i in range(1, 11)]
-        old = snap[cols].to_numpy()
+        old = snap[cols].to_numpy(copy=True)
+        flags = [f"{side}_shares_valid_{i}" for i in range(1, 11)]
+        if flags[0] in img:
+            mask = img[flags].to_numpy(dtype=bool)
+            exact.update(zip(cols, mask.T, strict=True))
+            # Tie selection and auction checks compare lot intervals, not odd lots.
+            old[mask] = (old[mask] // 100) * 100
         books.append((levels, old, volume))
         columns.append(cols)
         if len(call):
@@ -402,12 +586,20 @@ def recover_shares(snap, tck, img, seconds, *, sz_updates=None):
     _resolve_ties(states, raw, target, cut, regular, sides, books)
     for cols, (levels, old, volume) in zip(columns, books, strict=True):
         ok = regular[:, None] & (levels > 0) & (volume >= old) & (volume < old + 100)
+        if exact:
+            mask = np.column_stack([exact[c] for c in cols])
+            ok &= ~mask
+            old[mask] = snap[cols].to_numpy()[mask]
         snap[cols] = np.where(ok, volume, old)
     if len(call):
         buy, sell = amounts
         sizes = _auction_sizes(buy, sell)
         cols = ["bid_vol1", "ask_vol1", "bid_vol2", "ask_vol2"]
         old = snap[cols].to_numpy(copy=True)
+        if exact:
+            mask = np.column_stack([exact[c] for c in cols])
+            original = old[mask].copy()
+            old[mask] = (original // 100) * 100
         ok = ((sizes >= old[call]) & (sizes < old[call] + 100)).all(axis=1)
         old[call[ok]] = sizes[ok]
         for j in np.flatnonzero(~ok & missing[call]):
@@ -425,14 +617,6 @@ def recover_shares(snap, tck, img, seconds, *, sz_updates=None):
             )
             if recovered is not None:
                 old[i] = recovered
+        if exact:
+            old[mask] = original
         snap[cols] = old
-    if sz_updates is not None:
-        for previous, second, at in _missing_sz_cuts(
-            times, marks, offset, states, raw, new, sides, books
-        ):
-            row = _restore_quote(
-                snap, previous, second, at, sides, states, trade, price
-            )
-            if row is not None:
-                sz_updates.append(row)
-    return offset

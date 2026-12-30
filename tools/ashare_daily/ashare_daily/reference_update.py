@@ -29,13 +29,14 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 import duckdb
 import numpy as np
 import pandas as pd
 
-from .common import atomic_write_parquet, partition_path
+from .common import atomic_write_parquet, list_partition_dates, partition_path
 from .etf_adjust import (
     ETF_PREFIXES,
     _discover_funds,
@@ -56,13 +57,22 @@ from .fin_schema import (
     load_legacy_schemas,
     to_schema_dtypes,
 )
-from .index_weights import INDEX_CODES
+from .index_weights import INDEX_CODES, build_index_weights
 from .instrument_detail import (
     INSTRUMENT_REL_DIR,
     _fmt2,
     build_instrument_detail_frame,
 )
-from .sector_concept import SECTOR_REL_DIR, build_sector_members
+from .instrument_snapshot import instrument_asof, snapshot_day, with_frozen_industry
+from .sector_concept import (
+    SECTOR_REL_DIR,
+    _check_concepts,
+    archive_concepts,
+    archive_industry_map,
+    build_sector_members,
+    concept_stamp,
+)
+from .sector_source import prepare_sector_source
 from .tdx_dividend import DEFAULT_GBBQ_PATH, load_gbbq_dividend_events
 from .tdx_fin import (
     DEFAULT_GPCW_DIR,
@@ -82,7 +92,7 @@ log = logging.getLogger(__name__)
 
 EVENT_DATASETS = {"dividend_factors", "etf_adjust_factors"}
 FIN_KEYS: dict[str, tuple[str, ...]] = {
-    **{ds: ("m_timetag",) for ds in FIN_DATASETS},
+    **dict.fromkeys(FIN_DATASETS, ("m_timetag",)),
     "dividend_factors": ("time", "type"),
     "etf_adjust_factors": ("time", "type"),
 }
@@ -178,7 +188,7 @@ def _row_keys(frame: pd.DataFrame, dataset: str) -> list[tuple[str, ...]]:
     if dataset in EVENT_DATASETS:
         dates = pd.to_datetime(frame["time"]).dt.strftime("%Y-%m-%d")
         types = frame["type"].astype(str)
-        return list(zip(dates, types))
+        return list(zip(dates, types, strict=True))
     dates = _norm_date_series(frame["m_timetag"])
     return [(d,) for d in dates]
 
@@ -187,7 +197,7 @@ def _existing_keys(existing: pd.DataFrame, dataset: str) -> set[tuple[str, ...]]
     if dataset in EVENT_DATASETS:
         dates = pd.to_datetime(existing["time"]).dt.strftime("%Y-%m-%d")
         types = existing["type"].astype(str)
-        return set(zip(dates, types))
+        return set(zip(dates, types, strict=True))
     return {(d,) for d in _norm_date_series(existing["m_timetag"])}
 
 
@@ -224,7 +234,8 @@ def merge_fin_rows(
         }
     new_norm = _normalize_frame(new_df, dataset)
     base = Path(data_root) / FIN_REL_DIRS[dataset]
-    base.mkdir(parents=True, exist_ok=True)
+    if write:
+        base.mkdir(parents=True, exist_ok=True)
     rows_in = int(len(new_norm))
     groups = [
         (str(symbol), group)
@@ -304,20 +315,24 @@ def merge_fin_rows(
     }
 
 
-def _aggregate_latest_period(dataset: str, data_root: Path) -> str | None:
+def _reported_periods(dataset: str, data_root: Path) -> dict[str, str]:
+    """Quarterly cutoffs are per issuer. Capital can also have mid-quarter rows."""
     base = Path(data_root) / FIN_REL_DIRS[dataset]
-    files = list(base.glob("*.parquet"))
-    if not files:
-        return None
-    con = duckdb.connect()
-    try:
-        glob = (base / "*.parquet").as_posix()
-        value = con.execute(
-            f"SELECT max(m_timetag) FROM read_parquet('{glob}', union_by_name=true)"
-        ).fetchone()[0]
-    finally:
-        con.close()
-    return str(value) if value is not None else None
+    if not any(base.glob("*.parquet")):
+        return {}
+    with duckdb.connect() as con:
+        return dict(
+            con.execute(
+                """
+                SELECT Symbol, max(CAST(m_timetag AS VARCHAR))
+                FROM read_parquet(?, union_by_name=true)
+                WHERE right(CAST(m_timetag AS VARCHAR), 4)
+                      IN ('0331','0630','0930','1231')
+                GROUP BY Symbol
+                """,
+                [(base / "*.parquet").as_posix()],
+            ).fetchall()
+        )
 
 
 def _aggregate_latest_event_time(dataset: str, data_root: Path) -> str | None:
@@ -346,19 +361,27 @@ def _write_snapshot_with_history(
     write: bool = True,
 ) -> dict[str, Any]:
     """Atomically replace a snapshot, archiving the previous official copy."""
+    if snapshot_day(frame, path) != trade_date:
+        raise ValueError(f"instrument HqDate does not match {trade_date}: {path}")
     archived: str | None = None
     changed = True
     if path.is_file():
         old = pd.read_parquet(path)
+        old_day = snapshot_day(old, path)
+        if old_day > trade_date:
+            # Historical backfills write their own archive below, never the
+            # live snapshot. The caller also preserves existing archives.
+            target = path.parent / "history" / f"dt={trade_date}.parquet"
+            return {
+                "changed": not target.is_file(),
+                "archived": None,
+                "out": str(target),
+                "preserved_master": old_day,
+            }
         changed = not old.reset_index(drop=True).equals(frame.reset_index(drop=True))
         if write and changed and archive_history:
-            hq = "unknown"
-            if "HqDate" in old.columns and len(old):
-                dates = old["HqDate"].astype(str)
-                if len(dates):
-                    hq = dates.max()
             hdir = path.parent / "history"
-            hpath = hdir / f"dt={hq}.parquet"
+            hpath = hdir / f"dt={old_day}.parquet"
             if not hpath.is_file():
                 hdir.mkdir(parents=True, exist_ok=True)
                 write_frame_atomic(old, hpath)
@@ -487,19 +510,16 @@ def _build_instrument_detail_local(
     tdx_root: Path,
 ) -> pd.DataFrame:
     """Update an existing snapshot from local valuation/features if offline."""
-    path = data_root / INSTRUMENT_REL_DIR / "instrument_list.parquet"
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"offline instrument_detail requires baseline snapshot: {path}"
-        )
-    out = pd.read_parquet(path).copy().astype(object)
+    out = instrument_asof(data_root, trade_date).astype(object)
     symbols = out["Symbol"].astype(str).str.upper()
     out["Symbol"] = symbols
-    out["HqDate"] = trade_date
     val_path = partition_path(data_root, "5_technical_derived/valuation", trade_date)
     feat_path = partition_path(data_root, "6_ml_datasets/features_daily", trade_date)
     val = pd.read_parquet(val_path) if val_path.is_file() else None
     feat = pd.read_parquet(feat_path) if feat_path.is_file() else None
+    if val is None or val.empty or feat is None or feat.empty:
+        raise ValueError(f"{trade_date}: missing valuation or features_daily")
+    out["HqDate"] = trade_date
     val_idx = None
     if val is not None and len(val):
         val["symbol"] = val["symbol"].astype(str).str.upper()
@@ -605,7 +625,7 @@ def _build_instrument_detail_local(
         st_flags = out.get("IsSTGP", pd.Series("0", index=out.index)).astype(str).to_numpy()
         zt_vals = []
         dt_vals = []
-        for sym, pre_close, is_st in zip(symbols, closes, st_flags):
+        for sym, pre_close, is_st in zip(symbols, closes, st_flags, strict=True):
             if not np.isfinite(pre_close):
                 zt_vals.append(None)
                 dt_vals.append(None)
@@ -615,9 +635,9 @@ def _build_instrument_detail_local(
             dt_vals.append(dt)
         mask = [v is not None for v in zt_vals]
         if any(mask):
-            out.loc[mask, "ZTPrice"] = [v for v, ok in zip(zt_vals, mask) if ok]
-            out.loc[mask, "DTPrice"] = [v for v, ok in zip(dt_vals, mask) if ok]
-    return _apply_instrument_dtypes(out)
+            out.loc[mask, "ZTPrice"] = [v for v, ok in zip(zt_vals, mask, strict=True) if ok]
+            out.loc[mask, "DTPrice"] = [v for v, ok in zip(dt_vals, mask, strict=True) if ok]
+    return _apply_instrument_dtypes(with_frozen_industry(out, data_root, trade_date))
 
 
 def update_instrument_detail(
@@ -634,9 +654,26 @@ def update_instrument_detail(
     data_root = Path(data_root)
     trade_date = str(trade_date).replace("-", "")[:8]
     path = data_root / INSTRUMENT_REL_DIR / "instrument_list.parquet"
+    hist_dir = path.parent / "history"
+    hpath = hist_dir / f"dt={trade_date}.parquet"
+    master_day = (
+        snapshot_day(pd.read_parquet(path, columns=["HqDate"]), path)
+        if path.is_file()
+        else None
+    )
     source = "local"
     frame: pd.DataFrame
-    if online:
+    if master_day == trade_date:
+        frame = pd.read_parquet(path)
+        source = "existing"
+    elif hpath.is_file():
+        frame = instrument_asof(data_root, trade_date)
+        source = "history"
+    # The online builder also reads live TDX metadata. Its industry, business
+    # and regional fields are not a point-in-time source for historical dates.
+    elif online and trade_date == pd.Timestamp.now(tz="Asia/Shanghai").strftime(
+        "%Y%m%d"
+    ):
         client = client or TushareApiClient()
         try:
             frame = build_instrument_detail_frame(
@@ -647,6 +684,7 @@ def update_instrument_detail(
                 client=client,
                 refresh=refresh,
             )
+            frame = with_frozen_industry(frame, data_root, trade_date)
             source = "tushare_api"
         except Exception as exc:  # noqa: BLE001
             log.warning("instrument_detail online refresh failed: %s", exc)
@@ -654,10 +692,8 @@ def update_instrument_detail(
     else:
         frame = _build_instrument_detail_local(data_root, trade_date, Path(tdx_root))
     res = _write_snapshot_with_history(frame, path, trade_date, write=write)
-    hist_dir = path.parent / "history"
     if write:
         hist_dir.mkdir(parents=True, exist_ok=True)
-        hpath = hist_dir / f"dt={trade_date}.parquet"
         if not hpath.is_file():
             write_frame_atomic(frame, hpath)
     return {
@@ -678,6 +714,7 @@ def update_sector_concept(
     tushare_root: str | Path = DEFAULT_TUSHARE_DIR,
     client: TushareApiClient | None = None,
     online: bool = False,
+    fetch_board_config: bool = False,
     refresh: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
@@ -688,29 +725,59 @@ def update_sector_concept(
             bak = client.bak_daily(trade_date, refresh=refresh)
             area_map = {
                 str(code).upper(): str(area).strip()
-                for code, area in zip(bak["ts_code"], bak["area"])
+                for code, area in zip(bak["ts_code"], bak["area"], strict=True)
                 if pd.notna(area) and str(area).strip()
             }
         except Exception as exc:  # noqa: BLE001
             log.warning("online sector area refresh failed: %s", exc)
-    frame = build_sector_members(
-        tdx_root=Path(tdx_root),
-        tushare_root=Path(tushare_root),
-        area_map=area_map,
-    )
+    with prepare_sector_source(
+        Path(data_root),
+        trade_date,
+        Path(tdx_root),
+        online=online or fetch_board_config,
+        write=write,
+    ) as source:
+        stamp = concept_stamp(source) if trade_date else {}
+        frame = build_sector_members(
+            tdx_root=source,
+            tushare_root=Path(tushare_root),
+            area_map=area_map,
+        )
+        archive = archive_concepts(
+            Path(data_root), source, trade_date, frame, stamp, write=write
+        )
+        industry = archive_industry_map(
+            Path(data_root), source, trade_date, write=write
+        )
+        # An immutable archive can exist while the desktop has moved to another
+        # session. Never append that unrelated frame on a historical rerun.
+        merge_ok = archive["status"] in {"ready", "archived"}
+        if archive["status"] == "exists":
+            day = str(trade_date).replace("-", "")
+            merge_ok = not _check_concepts(Path(data_root), source, day, frame, stamp)
     path = Path(data_root) / SECTOR_REL_DIR / "sector_members.parquet"
     old = pd.read_parquet(path) if path.is_file() else None
+    if trade_date and not merge_ok:
+        # A stale or partial catalog cannot be merged into the live snapshot.
+        return {
+            "dataset": "sector_concept",
+            "concept_archive": archive,
+            "industry_archive": industry,
+            "rows": len(old) if old is not None else 0,
+            "rows_added": 0,
+            "changed": False,
+            "out": str(path),
+        }
     if old is not None and len(old):
         # Keep the official snapshot rows and append memberships that are new
         # in the local build; never drop official rows on a partial local TDX
         # snapshot.
-        key_cols = ["SectorCode", "Symbol"]
         existing_keys = set(
-            zip(old["SectorCode"].astype(str), old["Symbol"].astype(str))
+            zip(old["SectorCode"].astype(str), old["Symbol"].astype(str), strict=True)
         )
         add_mask = [
             (str(code), str(sym)) not in existing_keys
-            for code, sym in zip(frame["SectorCode"], frame["Symbol"])
+            for code, sym in zip(frame["SectorCode"], frame["Symbol"], strict=True)
         ]
         add = frame.loc[add_mask]
         rows_added = int(len(add))
@@ -731,6 +798,8 @@ def update_sector_concept(
         atomic_write_parquet(frame, path)
     return {
         "dataset": "sector_concept",
+        "concept_archive": archive,
+        "industry_archive": industry,
         "rows": int(len(frame)),
         "rows_added": rows_added,
         "sectors": int(frame["SectorCode"].nunique()) if len(frame) else 0,
@@ -749,70 +818,22 @@ def update_index_weights(
     refresh: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
-    data_root = Path(data_root)
-    client = client or TushareApiClient(offline=not online)
-    base = data_root / "2_base_sector" / "index_weights"
-    base.mkdir(parents=True, exist_ok=True)
-    stats: dict[str, Any] = {}
-    changed: list[str] = []
-    skipped: list[str] = []
-    as_of = (
-        str(trade_date).replace("-", "")[:8] if trade_date else None
+    stats = build_index_weights(
+        data_root,
+        trade_date=trade_date,
+        client=client or TushareApiClient(offline=not online),
+        refresh=refresh or online,
+        write=write,
+        index_codes=INDEX_CODES,
     )
-    for index_code in INDEX_CODES:
-        try:
-            df, latest = client.latest_index_weight(
-                index_code, as_of=as_of, refresh=refresh
-            )
-        except Exception as exc:  # noqa: BLE001
-            if online:
-                log.warning("index_weight %s refresh failed: %s", index_code, exc)
-            skipped.append(index_code)
-            stats[index_code] = {"rows": 0, "error": str(exc)}
-            continue
-        out = pd.DataFrame(
-            {
-                "Symbol": df["con_code"].astype(str).str.upper()
-                if len(df)
-                else [],
-                "Weight": pd.to_numeric(df["weight"], errors="coerce")
-                if len(df)
-                else [],
-                "IndexCode": [index_code] * len(df),
-            }
-        )
-        if len(out):
-            out = out.sort_values("Symbol").reset_index(drop=True)
-        dst = base / f"{index_code}.parquet"
-        old = pd.read_parquet(dst) if dst.is_file() else None
-        if out.empty:
-            # never overwrite a valid baseline with an empty month result
-            skipped.append(index_code)
-            stats[index_code] = {
-                "rows": 0,
-                "snapshot_date": latest,
-                "kept_existing": bool(old is not None and len(old)),
-            }
-            continue
-        stats[index_code] = {
-            "rows": int(len(out)),
-            "weight_sum": round(float(out["Weight"].sum()), 4),
-            "snapshot_date": latest,
-        }
-        if old is not None and len(old) == len(out) and old.reset_index(
-            drop=True
-        ).equals(out.reset_index(drop=True)):
-            continue
-        changed.append(index_code)
-        if write:
-            atomic_write_parquet(out, dst)
+    changed = [code for code, rec in stats.items() if rec["rows_added"]]
+    skipped = [code for code, rec in stats.items() if rec.get("error")]
     return {
         "dataset": "index_weights",
         "trade_date": trade_date,
         "indices": stats,
         "changed": changed,
         "skipped": skipped,
-        **({"skipped_reason": "offline cache unavailable"} if not online and len(skipped) == len(INDEX_CODES) else {}),
     }
 
 
@@ -849,29 +870,13 @@ def _tushare_local_has_new(
     if not len(dates):
         return False
     mx = str(dates.max())
-    return latest is None or mx > latest
+    return latest is None or mx >= latest
 
 
-def _quarter_end_after(period: str, today: str) -> list[str]:
-    out: list[str] = []
-    year = int(period[:4])
-    quarters = ["0331", "0630", "0930", "1231"]
-    idx = quarters.index(period[4:])
-    y = year
-    q = idx + 1
-    while True:
-        if q >= 4:
-            y += 1
-            q = 0
-        cand = f"{y}{quarters[q]}"
-        if cand <= today:
-            out.append(cand)
-        if cand > today:
-            break
-        q += 1
-        if len(out) > 12:
-            break
-    return out
+def _income_context(start: str) -> str:
+    if start.endswith("0331"):
+        return start
+    return (pd.Timestamp(start) - pd.offsets.QuarterEnd()).strftime("%Y%m%d")
 
 
 def _online_tushare_fin_new(
@@ -881,7 +886,7 @@ def _online_tushare_fin_new(
     client: TushareApiClient,
     today: str,
 ) -> pd.DataFrame:
-    """Fetch new quarterly/VIP rows beyond ``latest`` from Tushare Pro."""
+    """Include the currently reporting quarter and the YTD context for income."""
     if dataset in EVENT_DATASETS:
         return pd.DataFrame()
     api_map = {
@@ -894,21 +899,18 @@ def _online_tushare_fin_new(
     api = api_map.get(dataset)
     if not api:
         return pd.DataFrame()
-    start = latest or "20160101"
-    periods = _quarter_end_after(start, today)
-    if not periods:
-        return pd.DataFrame()
-    query_periods = list(periods)
-    if dataset == "income" and latest:
-        # single-quarter income needs the prior quarter's YTD value
-        query_periods = [latest, *query_periods]
+    start = latest or "20160331"
+    if dataset == "income":
+        start = _income_context(start)
+    query_periods = pd.date_range(
+        start, today, freq=pd.offsets.QuarterEnd()
+    ).strftime("%Y%m%d")
     frames: list[pd.DataFrame] = []
     for period in query_periods:
         try:
             raw = client.query(api, {"period": period}, fields="", refresh=True)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Tushare %s period=%s failed: %s", api, period, exc)
-            continue
+        except Exception as exc:
+            raise RuntimeError(f"{api} unavailable for {period}") from exc
         if len(raw):
             raw = raw.copy()
             raw["end_date"] = _norm_date_series(raw["end_date"])
@@ -939,7 +941,7 @@ def _online_tushare_fin_new(
         out = normalize_tushare_statement(dataset, raw)
     if len(out) and latest:
         dates = _norm_date_series(out["m_timetag"])
-        out = out[dates.map(_is_quarter_end) & (dates > latest)]
+        out = out[dates.map(_is_quarter_end) & (dates >= latest)]
     elif len(out):
         dates = _norm_date_series(out["m_timetag"])
         out = out[dates.map(_is_quarter_end)]
@@ -949,6 +951,7 @@ def _online_tushare_fin_new(
 def update_financial_datasets(
     data_root: str | Path,
     *,
+    trade_date: str | None = None,
     datasets: Iterable[str] | None = None,
     gpcw_dir: str | Path = DEFAULT_GPCW_DIR,
     tushare_root: str | Path = DEFAULT_TUSHARE_DIR,
@@ -963,12 +966,33 @@ def update_financial_datasets(
     datasets = list(datasets or FIN_DATASETS)
     ann_path = Path(announcements) if announcements else cache_dir() / "announcements.parquet"
     ann_arg = str(ann_path) if ann_path.is_file() else None
-    today = datetime.now().strftime("%Y%m%d")
+    today = pd.Timestamp(trade_date or datetime.now()).strftime("%Y%m%d")
+    # Tushare VIP also carries delisted/OTC issuers with valid-looking codes.
+    # Preserve existing history, include new IPOs from today's raw bars,
+    # and include suspended stocks listed in the instrument snapshot.
+    universe = set()
+    instruments = data_root / INSTRUMENT_REL_DIR / "instrument_list.parquet"
+    bars = partition_path(data_root, "1_kline_data/daily_unadjusted", today)
+    if instruments.is_file():
+        universe.update(pd.read_parquet(instruments, columns=["Symbol"]).Symbol)
+    if bars.is_file():
+        universe.update(pd.read_parquet(bars, columns=["symbol"]).symbol)
     if online and client is None:
         client = TushareApiClient()
     results: dict[str, Any] = {}
     for ds in datasets:
-        latest = _aggregate_latest_period(ds, data_root)
+        try:
+            cutoffs = _reported_periods(ds, data_root)
+        except Exception as exc:  # noqa: BLE001
+            results[ds] = {"dataset": ds, "error": f"read history: {exc}"}
+            continue
+        latest = max(cutoffs.values(), default=None)
+        # Annual reports and Q1 are often published in the same month.
+        start = (
+            (pd.Timestamp(latest) - pd.offsets.QuarterEnd()).strftime("%Y%m%d")
+            if latest
+            else None
+        )
         stats: dict[str, Any] = {
             "dataset": ds,
             "latest_official": latest,
@@ -978,15 +1002,16 @@ def update_financial_datasets(
             "files_written": 0,
         }
         frames: list[pd.DataFrame] = []
-        used_source: str | None = None
+        sources = []
+        failures = []
         if source in {"auto", "tdx"}:
             period_files = list_gpcw_files(
                 gpcw_dir,
-                start_date=latest,
-                end_date=None,
+                start_date=start,
+                end_date=today,
             )
             new_periods = [
-                p for p, _ in period_files if latest is None or p > latest
+                p for p, _ in period_files if _is_quarter_end(p)
             ]
             if new_periods:
                 try:
@@ -998,64 +1023,89 @@ def update_financial_datasets(
                         announcements=ann_arg,
                     )
                     frame["Symbol"] = frame["Symbol"].astype(str).str.upper()
-                    mask = frame["Symbol"].map(is_a_share)
-                    if latest:
-                        mask &= _norm_date_series(frame["m_timetag"]) > latest
-                    frame = frame.loc[mask]
+                    # The historical importer falls back to the period end for
+                    # an unknown announcement. Never publish that placeholder.
+                    frame = frame[frame["m_anntime"] != frame["m_timetag"]]
                     if len(frame):
                         frames.append(frame)
-                        used_source = "tdx_gpcw"
+                        sources.append("tdx_gpcw")
                         stats["tdx_stats"] = tdx_stats
                 except Exception as exc:  # noqa: BLE001
+                    failures.append(f"tdx_gpcw: {exc}")
                     log.warning("TDX %s update failed: %s", ds, exc)
-        if not frames and source in {"auto", "tushare"}:
-            if not _tushare_local_has_new(ds, Path(tushare_root), latest):
+        if source in {"auto", "tushare"}:
+            if not _tushare_local_has_new(ds, Path(tushare_root), start):
                 stats["tushare_local"] = "no_new_period"
             else:
                 try:
-                    ts_frame, ts_stats = load_tushare_dataset(ds, tushare_root)
+                    ts_frame, ts_stats = load_tushare_dataset(
+                        ds, tushare_root,
+                        start_date=_income_context(start) if ds == "income" and start else start,
+                        end_date=today,
+                    )
                     ts_frame["Symbol"] = ts_frame["Symbol"].astype(str).str.upper()
                     dates = _norm_date_series(ts_frame["m_timetag"])
                     mask = ts_frame["Symbol"].map(is_a_share) & dates.map(
                         _is_quarter_end
                     )
-                    if latest:
-                        mask &= dates > latest
+                    if start:
+                        mask &= dates >= start
                     ts_frame = ts_frame.loc[mask]
                     if len(ts_frame):
                         frames.append(ts_frame)
-                        used_source = "tushare_local"
+                        sources.append("tushare_local")
                         stats["tushare_stats"] = ts_stats
                 except Exception as exc:  # noqa: BLE001
+                    failures.append(f"tushare_local: {exc}")
                     log.info("Tushare local %s fallback failed: %s", ds, exc)
-        if not frames and online and client is not None:
+        if online and client is not None and source in {"auto", "tushare"}:
             try:
                 ts_frame = _online_tushare_fin_new(
-                    ds, latest, client=client, today=today
+                    ds, start, client=client, today=today
                 )
                 if len(ts_frame):
-                    ts_frame["Symbol"] = ts_frame["Symbol"].astype(str).str.upper()
-                    mask = ts_frame["Symbol"].map(is_a_share)
-                    if latest:
-                        mask &= _norm_date_series(ts_frame["m_timetag"]) > latest
-                    ts_frame = ts_frame.loc[mask]
-                    if len(ts_frame):
-                        frames.append(ts_frame)
-                        used_source = "tushare_api"
+                    frames.append(ts_frame)
+                    sources.append("tushare_api")
             except Exception as exc:  # noqa: BLE001
+                failures.append(f"tushare_api: {exc}")
                 log.warning("Tushare API %s update failed: %s", ds, exc)
         if frames:
             new_df = pd.concat(frames, ignore_index=True)
-            if latest:
-                new_df = new_df[
-                    _norm_date_series(new_df["m_timetag"]) > latest
-                ]
-            new_df = new_df.drop_duplicates(
-                subset=["Symbol", "m_timetag"], keep="last"
+            dates = _norm_date_series(new_df["m_timetag"])
+            ann = _norm_date_series(new_df["m_anntime"])
+            prior = new_df["Symbol"].map(cutoffs).fillna("")
+            eligible = (
+                new_df["Symbol"].map(is_a_share)
+                & dates.map(_is_quarter_end)
+                & dates.gt(prior)
+                & ann.between(dates, today)
+                & pd.to_datetime(ann, format="%Y%m%d", errors="coerce").notna()
             )
-            stats["source"] = used_source
-            merged = merge_fin_rows(new_df, ds, data_root, write=write)
-            stats.update(merged)
+            if universe:
+                listed = new_df["Symbol"].isin(universe)
+                stats["outside_universe"] = int((eligible & ~listed).sum())
+                eligible &= listed
+            if ds == "holder_num":
+                # GPCW can return a zero placeholder before holder disclosure.
+                # Inserting it would prevent the later real filing from merging.
+                valid_holders = pd.to_numeric(
+                    new_df["holder_num"], errors="coerce"
+                ).gt(0).fillna(False)
+                stats["invalid_holder_rows"] = int((eligible & ~valid_holders).sum())
+                eligible &= valid_holders
+            new_df = new_df.loc[eligible]
+            new_df = new_df.drop_duplicates(
+                subset=["Symbol", "m_timetag"], keep="first"
+            )
+            stats["source"] = "+".join(sources)
+            try:
+                stats.update(merge_fin_rows(new_df, ds, data_root, write=write))
+            except Exception as exc:  # noqa: BLE001
+                stats["error"] = f"merge failed: {exc}"
+        else:
+            stats["skipped"] = "no usable financial source"
+        if failures:
+            stats["source_errors"] = failures
         results[ds] = stats
     return results
 
@@ -1164,7 +1214,7 @@ def _prev_close_lookup(
         day = pd.read_parquet(path, columns=["symbol", "close"])
         syms = set(events.loc[events["time"].dt.strftime("%Y%m%d") == event_date, "Symbol"])
         day = day[day["symbol"].astype(str).isin(syms)]
-        for sym, close in zip(day["symbol"].astype(str), day["close"]):
+        for sym, close in zip(day["symbol"].astype(str), day["close"], strict=True):
             try:
                 val = float(close)
             except (TypeError, ValueError):
@@ -1186,7 +1236,7 @@ def update_dividend_factors(
     latest = _aggregate_latest_event_time("dividend_factors", data_root)
     all_events = _load_gbbq_dividend_cached(gbbq_path)
     if not len(all_events):
-        return {"dataset": "dividend_factors", "rows_added": 0, "source": "gbbq"}
+        raise ValueError("empty gbbq dividend event history")
     cutoff = pd.Timestamp(latest) if latest else pd.Timestamp("2016-01-01")
     all_events = all_events[all_events["time"] >= pd.Timestamp("2016-01-01")]
     end_ts = pd.Timestamp(trade_date) if trade_date else None
@@ -1312,7 +1362,7 @@ def update_etf_adjust_factors(
         {p.stem.upper() for p in base.glob("*.parquet")} if base.is_dir() else set()
     )
     funds = _discover_funds(tdx_path, trade_date)
-    fund_map = {sym: path for sym, path in funds}
+    fund_map = dict(funds)
     prev_dates = sorted(
         p.name[3:]
         for p in (data_root / ETF_KLINE_REL).glob("dt=*")
@@ -1325,10 +1375,25 @@ def update_etf_adjust_factors(
             columns=["symbol"],
         )
         kline_syms = set(prev["symbol"].astype(str))
-    symbols = sorted(existing_syms | kline_syms)
-    trade_dates = _trading_dates(tushare_path, "20160101", trade_date)
-    if not trade_dates:
-        raise RuntimeError("no trading calendar for ETF adjust factors")
+    target = partition_path(data_root, ETF_KLINE_REL, trade_date)
+    if not target.is_file():
+        return {
+            "dataset": "etf_adjust_factors",
+            "skipped": "missing target etf_kline",
+            "rows_added": 0,
+        }
+    bars = pd.read_parquet(target, columns=["symbol", "close"])
+    current = bars.set_index("symbol")["close"].to_dict()
+    symbols = sorted(existing_syms | kline_syms | current.keys())
+    calendar = data_root / "2_base_sector/trading_calendar/trading_days.parquet"
+    if calendar.is_file():
+        cal = pd.read_parquet(calendar)
+        opened = cal.loc[cal["IsTradingDay"].astype(int).eq(1), "TradingDate"]
+        trade_dates = sorted(set(_norm_date_series(opened)))
+    else:
+        trade_dates = _trading_dates(tushare_path, "20160101", trade_date)
+    if trade_date not in trade_dates:
+        raise RuntimeError(f"missing trading calendar entry for {trade_date}")
     raw_events = _load_gbbq_etf_cached(gbbq, trade_date)
     em_map: dict[str, Any] = {}
     if online:
@@ -1362,36 +1427,70 @@ def update_etf_adjust_factors(
             return None
         return eff
 
-    prev_trade_date = (
-        trade_dates[trade_dates.index(trade_date) - 1]
-        if trade_date in trade_dates and trade_dates.index(trade_date) > 0
-        else None
-    )
-    close_map: dict[str, float] = {}
-    for src_date in [prev_trade_date, trade_date]:
-        if not src_date:
-            continue
-        kp = partition_path(data_root, ETF_KLINE_REL, src_date)
-        if kp.is_file():
-            kdf = pd.read_parquet(kp, columns=["symbol", "close"])
-            for sym, close in zip(kdf["symbol"].astype(str), kdf["close"]):
-                try:
-                    val = float(close)
-                except (TypeError, ValueError):
-                    continue
-                if np.isfinite(val):
-                    close_map[sym] = val
+    # Load the actual preceding session only for cash events. Never let an
+    # ex-date close or an old .day file replace the preceding session's bar.
+    closes: dict[str, dict[str, float]] = {}
+
+    def previous_close(symbol: str, ex_date: str) -> float:
+        index = bisect_left(trade_dates, ex_date)
+        if index:
+            day = trade_dates[index - 1]
+            if day not in closes:
+                kp = partition_path(data_root, ETF_KLINE_REL, day)
+                closes[day] = {}
+                if kp.is_file():
+                    frame = pd.read_parquet(kp, columns=["symbol", "close"])
+                    closes[day] = frame.set_index("symbol")["close"].to_dict()
+            price = closes[day].get(symbol, np.nan)
+            if np.isfinite(price) and price > 0:
+                return float(price)
+            if symbol in fund_map:
+                local = _read_day_file(fund_map[symbol])
+                match = local.loc[local["date"].eq(day), "close"]
+                if len(match) and match.iloc[-1] > 0:
+                    return float(match.iloc[-1])
+        raise ValueError(f"{symbol} {ex_date}: missing pre-dividend close")
+
     new_frames: list[pd.DataFrame] = []
     cols = dataset_columns("etf_adjust_factors")
+    # A new listing can appear in the weekly ETF bars before the vendor
+    # publishes its first adjustment file. Seed from its actual quote history.
+    seed_bars = {}
+    missing = (kline_syms | current.keys()) - existing_syms
+    if missing:
+        with duckdb.connect() as con:
+            quotes = con.execute(
+                """
+                SELECT symbol, strftime(time, '%Y%m%d') AS date, close
+                FROM read_parquet(?)
+                WHERE symbol IN (SELECT unnest(?)) AND time <= ?
+                ORDER BY symbol, time
+                """,
+                [
+                    (data_root / ETF_KLINE_REL / "dt=*" / "data.parquet").as_posix(),
+                    sorted(missing),
+                    pd.Timestamp(trade_date),
+                ],
+            ).fetchdf()
+        seed_bars = dict(iter(quotes.groupby("symbol")))
     # cache last official row per symbol
     for sym in symbols:
         path = base / f"{sym}.parquet"
         exists = path.is_file()
         if not exists:
             day_path = fund_map.get(sym)
-            if day_path is None:
-                continue
-            day_df = _read_day_file(day_path)
+            day_df = (
+                _read_day_file(day_path)
+                if day_path
+                else pd.DataFrame(columns=["date", "close"])
+            )
+            if sym in seed_bars:
+                history = seed_bars[sym][["date", "close"]]
+                day_df = (
+                    pd.concat([day_df, history], ignore_index=True)
+                    .drop_duplicates("date", keep="last")
+                    .sort_values("date")
+                )
             if day_df.empty:
                 continue
             frame = build_etf_factor_frame(
@@ -1435,16 +1534,6 @@ def update_etf_adjust_factors(
             else:
                 rec["has11"] = True
                 rec["stock_bonus"] = float(ev.get("stock_bonus", 0.0))
-        prev_close: float | None = close_map.get(sym)
-        day_df: pd.DataFrame | None = None
-        if per_date:
-            day_path = fund_map.get(sym)
-            if day_path is not None:
-                day_df = _read_day_file(day_path)
-                if len(day_df):
-                    prior = day_df[day_df["date"] <= last_date]
-                    if len(prior) and np.isfinite(float(prior["close"].iloc[-1])):
-                        prev_close = float(prior["close"].iloc[-1])
         rows: list[dict[str, Any]] = []
         for ds in new_dates:
             typ = "0"
@@ -1452,20 +1541,18 @@ def update_etf_adjust_factors(
             stock_bonus = 0.0
             if ds in per_date:
                 ev = per_date[ds]
-                d = float(ev["interest"])
+                interest = float(ev["interest"])
                 s_val = float(ev["stock_bonus"]) if ev["has11"] else 1.0
-                if ev["has1"] and ev["has11"]:
-                    typ = "1+11"
-                    if prev_close and prev_close > 0:
-                        factor = factor * s_val * prev_close / (prev_close - s_val * d)
-                elif ev["has11"]:
+                if ev["has1"]:
+                    typ = "1+11" if ev["has11"] else "1"
+                    prev_close = previous_close(sym, ds)
+                    adjusted = prev_close - s_val * (interest / 10.0)
+                    if adjusted <= 0:
+                        raise ValueError(f"{sym} {ds}: invalid ex-dividend price")
+                    factor = factor * s_val * prev_close / adjusted
+                else:
                     typ = "11"
-                    factor = factor * s_val
-                elif ev["has1"]:
-                    typ = "1"
-                    if prev_close and prev_close > 0:
-                        factor = factor * prev_close / (prev_close - d)
-                interest = d
+                    factor *= s_val
                 stock_bonus = float(ev["stock_bonus"])
             rows.append(
                 {
@@ -1479,12 +1566,6 @@ def update_etf_adjust_factors(
                     "adj_factor": factor,
                 }
             )
-            if ds in close_map:
-                prev_close = close_map[ds]
-            elif day_df is not None and len(day_df):
-                hit = day_df[day_df["date"] == ds]
-                if len(hit) and np.isfinite(float(hit["close"].iloc[-1])):
-                    prev_close = float(hit["close"].iloc[-1])
         if rows:
             new_frames.append(pd.DataFrame(rows, columns=cols))
     if not new_frames:
@@ -1501,6 +1582,15 @@ def update_etf_adjust_factors(
     stats["trade_date"] = trade_date
     stats["source"] = "tdx_gbbq_em_cache"
     return stats
+
+
+def _tdx_reader():
+    tools_dir = Path(__file__).resolve().parents[2]
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    import tdx_reader
+
+    return tdx_reader
 
 
 def _parse_tdx_etf_day(path: Path, target_date: str, suffix: str) -> list[dict[str, Any]]:
@@ -1529,8 +1619,8 @@ def _parse_tdx_etf_day(path: Path, target_date: str, suffix: str) -> list[dict[s
                 "high": float(r["high"]) / 1000.0,
                 "low": float(r["low"]) / 1000.0,
                 "close": float(r["close"]) / 1000.0,
-                "volume": vol * vol_scale,
-                "amount": round(float(r["amount"]) / 10000.0, 2),
+                "volume": float(np.float32(vol * vol_scale)),
+                "amount": float(_tdx_reader().quantdb_amount(r["amount"])),
             }
         )
     return rows
@@ -1570,15 +1660,30 @@ def update_etf_kline(
         if p.name[3:].isdigit() and p.name[3:] < trade_date
     )
     prev_syms: set[str] = set()
-    prev_date: str | None = None
     if prev_dates:
-        prev_date = prev_dates[-1]
         prev = pd.read_parquet(
-            partition_path(data_root, ETF_KLINE_REL, prev_date),
+            partition_path(data_root, ETF_KLINE_REL, prev_dates[-1]),
             columns=["symbol"],
         )
         prev_syms = set(prev["symbol"].astype(str))
     universe = prev_syms | adjust_syms
+    client = client or TushareApiClient(offline=not online)
+    try:
+        basic = client.fund_basic(refresh=online)
+        if len(basic):
+            dates = _norm_date_series(basic["list_date"])
+            listed = (
+                basic["status"].eq("L")
+                & dates.str.len().eq(8)
+                & dates.le(trade_date)
+                & basic["name"].str.contains("ETF", na=False)
+            )
+            # Include resumed funds even if the prior bar or adjustment file
+            # is missing. Exclude funds that have not yet listed.
+            registered = set(basic.loc[listed, "ts_code"].str.upper())
+            universe.update(registered)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("fund_basic unavailable, retaining prior ETF pool: %s", exc)
     local_rows: list[dict[str, Any]] = []
     tdx_path = Path(tdx_root)
     if tdx_path.is_dir():
@@ -1597,29 +1702,17 @@ def update_etf_kline(
                     _parse_tdx_etf_day(day_file, trade_date, suffix)
                 )
     rows = list(local_rows)
-    if online:
-        client = client or TushareApiClient()
+    if online or getattr(client, "offline", False):
         try:
-            raw = client.fund_daily(trade_date, refresh=True)
-            basic = client.fund_basic()
+            raw = client.fund_daily(trade_date, refresh=online)
             if len(raw):
                 raw = raw.copy()
                 raw["ts_code"] = raw["ts_code"].astype(str).str.upper()
                 raw = raw[
-                    raw["ts_code"].str[:2].isin([p[:2] for p in ETF_PREFIXES])
+                    raw["ts_code"].str.startswith(ETF_PREFIXES)
+                    & raw["ts_code"].isin(universe)
+                    & _norm_date_series(raw["trade_date"]).eq(trade_date)
                 ]
-                allowed = set(universe)
-                if len(basic):
-                    basic = basic.copy()
-                    basic["ts_code"] = basic["ts_code"].astype(str).str.upper()
-                    list_dates = _norm_date_series(basic["list_date"])
-                    new_list = basic[
-                        (basic.get("status", "").astype(str) == "L")
-                        & (list_dates > (prev_date or "0"))
-                        & (list_dates <= trade_date)
-                    ]
-                    allowed |= set(new_list["ts_code"].astype(str))
-                raw = raw[raw["ts_code"].isin(allowed)]
                 if len(raw):
                     online_frame = pd.DataFrame(
                         {
@@ -1629,16 +1722,17 @@ def update_etf_kline(
                             "high": pd.to_numeric(raw["high"], errors="coerce"),
                             "low": pd.to_numeric(raw["low"], errors="coerce"),
                             "close": pd.to_numeric(raw["close"], errors="coerce"),
-                            "volume": pd.to_numeric(raw["vol"], errors="coerce")
-                            * 100.0,
-                            "amount": (
+                            "volume": (
+                                pd.to_numeric(raw["vol"], errors="coerce") * 100.0
+                            ).astype("float32").astype(float),
+                            "amount": _tdx_reader().quantdb_amount(
                                 pd.to_numeric(raw["amount"], errors="coerce")
-                                / 10.0
-                            ).round(2),
+                                * 1000.0
+                            ),
                         }
                     )
                     online_frame = online_frame.dropna(
-                        subset=["symbol", "open", "high", "low", "close"]
+                        subset=["symbol", "open", "high", "low", "close", "volume", "amount"]
                     )
                     # online exact source replaces local rows; keep local rows
                     # for symbols not returned by Tushare.
@@ -1647,7 +1741,7 @@ def update_etf_kline(
                         r for r in local_rows if r["symbol"] not in online_syms
                     ] + online_frame.to_dict("records")
         except Exception as exc:  # noqa: BLE001
-            log.warning("online fund_daily refresh failed: %s", exc)
+            log.log(logging.WARNING if online else logging.DEBUG, "fund_daily: %s", exc)
     if not rows:
         return {
             "dataset": "etf_kline",
@@ -1659,6 +1753,11 @@ def update_etf_kline(
     frame = frame.drop_duplicates("symbol", keep="last").sort_values(
         "symbol"
     ).reset_index(drop=True)
+    if len(frame) < len(prev_syms) * 0.9 or frame["volume"].isna().any():
+        raise ValueError(
+            f"{trade_date}: incomplete ETF bars ({len(frame)} vs {len(prev_syms)} "
+            f"previous, {frame['volume'].isna().sum()} missing volumes)"
+        )
     if write:
         atomic_write_parquet(frame, out_path)
     return {
@@ -1693,6 +1792,12 @@ def update_factor_dictionary_partition(
             "rows": int(len(df)),
             "skipped": "partition already exists",
             "output": str(target),
+        }
+    if not partition_path(data_root, "6_ml_datasets/l1_l2_factors", end_date).is_file():
+        return {
+            "dataset": "factor_dictionary",
+            "end_date": end_date,
+            "skipped": "waiting for same-day l1_l2_factors",
         }
     rep = build_factor_dictionary_snapshot(
         end_date,
@@ -1736,6 +1841,7 @@ def update_etf_factors_partition(
         end_date,
         out_root=data_root,
         data_root=data_root,
+        panel_refresh=True,
         cache_size=cache_size,
         write=write,
     )
@@ -1746,13 +1852,55 @@ def update_etf_factors_partition(
 # ---------------------------------------------------------------------------
 # daily_unadjusted (upstream input, self-updated from local TDX day files)
 # ---------------------------------------------------------------------------
-_UNADJ_PREFIX_WHITELIST = {
-    "000", "001", "002", "003",
-    "300", "301", "302",
-    "600", "601", "603", "605",
-    "688", "689",
-    "920",
-}
+def _stock_day_evidence(root: Path, day: str, is_stock) -> tuple[set, set]:
+    """Require trades seen today. Use previous coverage if minute data lags."""
+    daily = "1_kline_data/daily_unadjusted"
+    previous = set()
+    for date in reversed(list_partition_dates(root, daily)):
+        if date >= day:
+            continue
+        path = partition_path(root, daily, date)
+        if path.is_file():
+            symbols = pd.read_parquet(path, columns=["symbol"]).symbol
+            previous = {s for s in symbols if is_stock(s)}
+            break
+    minute = partition_path(root, "1_kline_data/min1_kline", day)
+    if not minute.is_file():
+        return set(), previous
+    start = pd.Timestamp(day)
+    with duckdb.connect() as con:
+        rows = con.execute(
+            """
+            SELECT symbol, max(volume) FROM read_parquet(?)
+            WHERE time >= ? AND time < ?
+            GROUP BY symbol
+            """,
+            [str(minute), start, start + pd.Timedelta(days=1)],
+        ).fetchall()
+    active = set()
+    for symbol, volume in rows:
+        if not is_stock(symbol):
+            continue
+        if volume and volume > 0:
+            active.add(symbol)
+        elif volume == 0:
+            # A suspension or pre-listing placeholder need not have a .day bar.
+            previous.discard(symbol)
+    return active, previous
+
+
+def _stock_day_gap(stocks: set, active: set, previous: set) -> str | None:
+    missing = active - stocks
+    if missing:
+        return f"missing {len(missing)} traded minute stocks: {sorted(missing)[:5]}"
+    # Use the delivery check's 90% floor independently on each exchange.
+    # Allow turnover in the listed universe, but don't let IPOs mask an outage.
+    for suffix in (".SH", ".SZ", ".BJ"):
+        prior = {s for s in previous if s.endswith(suffix)}
+        retained = len(prior & stocks)
+        if retained < len(prior) * 0.9:
+            return f"incomplete {suffix} daily coverage: {retained}/{len(prior)}"
+    return None
 
 
 def update_daily_unadjusted(
@@ -1763,22 +1911,37 @@ def update_daily_unadjusted(
     write: bool = True,
 ) -> dict[str, Any]:
     """Create target-date ``daily_unadjusted`` from local TDX ``.day`` files."""
+    from backend.shared.stock_utils import StockCodeUtil
+
     data_root = Path(data_root)
     trade_date = str(trade_date).replace("-", "")[:8]
     out_dir = data_root / "1_kline_data" / "daily_unadjusted" / f"dt={trade_date}"
     out_path = out_dir / "data.parquet"
+    reader = _tdx_reader()
+
+    def is_stock(symbol):
+        if not is_a_share(symbol):
+            return False
+        code, market = StockCodeUtil.split_suffix(symbol)
+        return reader.is_stock_day_code(market.lower(), code)
+
+    active, previous = _stock_day_evidence(data_root, trade_date, is_stock)
+    expected = set()
     if out_path.is_file():
         old = pd.read_parquet(out_path, columns=["symbol"])
-        return {
-            "dataset": "daily_unadjusted",
-            "trade_date": trade_date,
-            "rows": int(len(old)),
-            "skipped": "partition already exists",
-        }
-    tools_dir = Path(__file__).resolve().parents[2]
-    if str(tools_dir) not in {str(Path(p).resolve()) for p in sys.path if p}:
-        sys.path.insert(0, str(tools_dir))
-    from tdx_reader import read_day_frame  # noqa: PLC0415
+        stocks = old.symbol.map(is_stock)
+        expected = set(old.loc[stocks, "symbol"])
+        gap = _stock_day_gap(expected, active, previous)
+        if not gap and len(old) == len(expected) and expected:
+            return {
+                "dataset": "daily_unadjusted",
+                "trade_date": trade_date,
+                "rows": int(len(old)),
+                "skipped": "partition already exists",
+            }
+        if not (out_dir / ".tdxlocal").is_file():
+            reason = gap or "invalid or duplicate symbols"
+            raise ValueError(f"invalid unmarked stock partition: {out_path}: {reason}")
 
     target = int(trade_date)
     frames: list[pd.DataFrame] = []
@@ -1792,9 +1955,9 @@ def update_daily_unadjusted(
             if len(stem) != 8 or stem[:2].lower() != mkt:
                 continue
             code = stem[2:]
-            if not code.isdigit() or code[:3] not in _UNADJ_PREFIX_WHITELIST:
+            if not reader.is_stock_day_code(mkt, code):
                 continue
-            day = read_day_frame(path, after_date=target)
+            day = reader.read_day_frame(path, after_date=target)
             if day.empty:
                 continue
             hit = day[day["date"].astype(int) == target]
@@ -1812,11 +1975,13 @@ def update_daily_unadjusted(
                             "low": float(row["low"]),
                             "close": float(row["close"]),
                             "volume": float(row["volume"]),
-                            "amount": float(row["amount"]) / 10000.0,
+                            "amount": float(reader.quantdb_amount(row["amount"])),
                         }
                     ]
                 )
             )
+    if not frames and expected:
+        raise ValueError(f"{trade_date}: cannot rebuild mixed local stock bars")
     if not frames:
         return {
             "dataset": "daily_unadjusted",
@@ -1825,6 +1990,14 @@ def update_daily_unadjusted(
             "skipped": "no local TDX day rows for date",
         }
     frame = pd.concat(frames, ignore_index=True)
+    stocks = set(frame.symbol)
+    gap = _stock_day_gap(stocks, active, previous)
+    if gap:
+        raise ValueError(f"{trade_date}: {gap}")
+    if not expected.issubset(stocks):
+        raise ValueError(f"{trade_date}: incomplete replacement stock bars")
+    if frame.symbol.duplicated().any():
+        raise ValueError(f"{trade_date}: duplicate local stocks")
     frame = frame[
         ["symbol", "time", "open", "high", "low", "close", "volume", "amount"]
     ].sort_values("symbol").reset_index(drop=True)
@@ -1857,6 +2030,9 @@ def update_reference_datasets(
     workers: int = 8,
     cache_size: int = 16,
     force_factor_snapshots: bool = False,
+    refresh_etf_bars: bool = False,
+    fetch_board_config: bool = False,
+    gbbq_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run the self-update chain for low-frequency/external datasets."""
     data_root = Path(data_root)
@@ -1905,6 +2081,7 @@ def update_reference_datasets(
             "financial_panels",
             lambda: update_financial_datasets(
                 data_root,
+                trade_date=trade_date,
                 datasets=fin_sel,
                 gpcw_dir=gpcw_dir,
                 tushare_root=tushare_root,
@@ -1935,6 +2112,7 @@ def update_reference_datasets(
                 data_root,
                 trade_date,
                 tdx_root=tdx_root,
+                fetch_board_config=fetch_board_config,
                 tushare_root=tushare_root,
                 client=client,
                 online=online,
@@ -1957,7 +2135,12 @@ def update_reference_datasets(
     if "dividend_factors" in requested_set:
         _safe(
             "dividend_factors",
-            lambda: update_dividend_factors(data_root, trade_date, write=write),
+            lambda: update_dividend_factors(
+                data_root,
+                trade_date,
+                gbbq_path=gbbq_path or Path(tdx_root) / "T0002/hq_cache/gbbq",
+                write=write,
+            ),
         )
     if "etf_kline" in requested_set:
         _safe(
@@ -1966,8 +2149,8 @@ def update_reference_datasets(
                 data_root,
                 trade_date,
                 tdx_root=tdx_root,
-                online=online,
-                client=client,
+                online=online or refresh_etf_bars,
+                client=None if refresh_etf_bars and not online else client,
                 write=write,
             ),
         )
@@ -1978,6 +2161,7 @@ def update_reference_datasets(
                 data_root,
                 trade_date,
                 tdx_root=tdx_root,
+                gbbq_path=gbbq_path,
                 tushare_root=tushare_root,
                 online=online,
                 write=write,
@@ -1997,6 +2181,16 @@ def update_reference_datasets(
             ),
         )
     if "etf_factors" in requested_set:
+        for required in ("etf_kline", "etf_adjust_factors"):
+            dep = report["datasets"].get(required, {})
+            if dep.get("error") or dep.get("skipped") not in (
+                None, "partition already exists",
+            ):
+                report["datasets"]["etf_factors"] = {
+                    "dataset": "etf_factors",
+                    "skipped": f"waiting for {required}",
+                }
+                return report
         _safe(
             "etf_factors",
             lambda: update_etf_factors_partition(
@@ -2008,3 +2202,27 @@ def update_reference_datasets(
             ),
         )
     return report
+
+
+def reference_issues(datasets: dict) -> dict[str, str]:
+    """Distinguish idempotent reruns from missing inputs and nested failures."""
+    issues = {}
+    for name, item in datasets.items():
+        if name == "financial_panels" and "error" not in item:
+            issues.update(reference_issues(item))
+            continue
+        reason = item.get("error") or item.get("source_errors")
+        skipped = item.get("skipped")
+        if skipped and skipped != "partition already exists":
+            reason = reason or skipped
+        if item.get("formula_errors"):
+            reason = f"{item['formula_errors']} formula errors"
+        archive = item.get("concept_archive", {})
+        if archive and archive.get("status") not in {"exists", "archived", "ready"}:
+            reason = archive["status"]
+        industry = item.get("industry_archive", {})
+        if industry and industry.get("status") not in {"exists", "archived", "ready"}:
+            reason = reason or f"industry_archive: {industry.get('status', 'unknown')}"
+        if reason:
+            issues[name] = str(reason)
+    return issues

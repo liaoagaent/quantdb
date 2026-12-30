@@ -34,113 +34,112 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("ashare_daily.l2_elths")
 
 
-def _parse_hms(s: str) -> float:
-    h, m, sec = str(s).split(":")
-    return int(h) * 3600 + int(m) * 60 + float(sec)
+def _overlay_elths_on_img(
+    im: pd.DataFrame, rows: list, *, symbol=None, date=None, source=None, stats=None,
+) -> pd.DataFrame:
+    """Only fill unprotected quantities on matching dated, numbered price levels."""
+    from collections import Counter
+    from datetime import datetime, timedelta, timezone
 
+    from backend.shared.stock_utils import StockCodeUtil
 
-def _elths_rows_frame(rows: list) -> pd.DataFrame:
-    """Convert elths history_depth10 rows to a Wind-like 10-level snapshot frame."""
-    def _time_of(r):
-        return r["time"] if isinstance(r, dict) else r.time
+    counts = Counter(raw_rows=len(rows), tdx_rows=len(im), matched_rows=0,
+                     covered_levels=0, changed_levels=0, price_conflicts=0,
+                     protected_levels=0, quantity_conflicts=0)
+    code, market = StockCodeUtil.split_suffix(symbol) if symbol else (None, None)
+    day = str(date or "").replace("-", "")
+    shanghai = timezone(timedelta(hours=8))
+    by_time = {}
+    for row in rows:
+        if not code or market not in {"SH", "SZ", "BJ"} or getattr(row, "code", None) != code:
+            counts["wrong_code"] += 1
+            continue
+        ts = getattr(row, "timestamp", None)
+        if type(ts) is not int or not 0 < ts < 0x80000000:
+            counts["invalid_time"] += 1
+            continue
+        moment = datetime.fromtimestamp(ts, shanghai)
+        if moment.strftime("%Y%m%d") != day:
+            counts["wrong_date"] += 1
+            continue
+        ms = (moment.hour * 3600 + moment.minute * 60 + moment.second) * 1000
+        if ms > 54_090_000:
+            counts["out_of_range"] += 1
+            continue
+        if ms in by_time:
+            counts["duplicate_rows"] += 1
+            by_time[ms] = None  # no inferred order among ambiguous snapshots
+        else:
+            by_time[ms] = row
 
-    def _price_of(r):
-        return r["price"] if isinstance(r, dict) else r.price
-
-    def _bids_of(r):
-        return r["bids"] if isinstance(r, dict) else r.book.bids
-
-    def _asks_of(r):
-        return r["asks"] if isinstance(r, dict) else r.book.asks
-
-    n = len(rows)
-    t = np.array([_parse_hms(_time_of(r)) for r in rows], dtype=float)
-    bp = np.zeros((n, 10), dtype=float)
-    bv = np.zeros((n, 10), dtype=float)
-    ap = np.zeros((n, 10), dtype=float)
-    av = np.zeros((n, 10), dtype=float)
-    ep = np.array([_price_of(r) for r in rows], dtype=float)
-    for i, r in enumerate(rows):
-        for j, item in enumerate(_bids_of(r)[:10]):
-            bp[i, j] = float(item[0])
-            bv[i, j] = float(item[1])
-        for j, item in enumerate(_asks_of(r)[:10]):
-            ap[i, j] = float(item[0])
-            av[i, j] = float(item[1])
-    df = pd.DataFrame({"seconds": t, "elt_price": ep})
-    for j in range(10):
-        df[f"bid_price{j + 1}"] = bp[:, j]
-        df[f"ask_price{j + 1}"] = ap[:, j]
-        df[f"bid_vol{j + 1}"] = bv[:, j]
-        df[f"ask_vol{j + 1}"] = av[:, j]
-    return df.sort_values("seconds", kind="mergesort").drop_duplicates("seconds", keep="last").reset_index(drop=True)
-
-
-def _overlay_elths_on_img(im: pd.DataFrame, rows: list) -> pd.DataFrame:
-    """Overlay observed levels before lunch carry, keeping replayed gaps."""
-    if im.empty:
-        return im
-    el = _elths_rows_frame(rows).set_index("seconds")
-    aligned = el.reindex(im["seconds"].to_numpy())
+    times = np.rint(im.seconds.to_numpy() * 1000).astype(np.int64)
+    positions = {ms: i for i, ms in enumerate(times)}
+    if len(positions) != len(times):
+        raise ValueError("Overlay requires normalized, unique TDX timestamps")
+    if source is not None and len(source) != len(im):
+        raise ValueError("Misaligned TDX source masks")
+    counts["unmatched_rows"] = len(by_time.keys() - positions.keys())
     for side in ("bid", "ask"):
-        for j in range(1, 11):
-            pcol = f"{side}_price{j}"
-            vcol = f"{side}_vol{j}"
-            mask = aligned[pcol].to_numpy() > 0
-            im[pcol] = np.where(mask, aligned[pcol].to_numpy(), im[pcol].to_numpy())
-            im[vcol] = np.where(mask, aligned[vcol].to_numpy(), im[vcol].to_numpy())
-    price = aligned["elt_price"].to_numpy()
-    im["price"] = np.where(price > 0, price, im["price"].to_numpy())
+        price_cols = [f"{side}_price{i}" for i in range(1, 11)]
+        size_cols = [f"{side}_vol{i}" for i in range(1, 11)]
+        flags = [f"{side}_shares_valid_{i}" for i in range(1, 11)]
+        prices = im[price_cols].to_numpy()
+        sizes = im[size_cols].to_numpy(copy=True)
+        exact = (source[flags].to_numpy(dtype=bool)
+                 if source is not None and flags[0] in source
+                 else np.zeros(prices.shape, dtype=bool))
+        for ms, row in by_time.items():
+            if row is None or ms not in positions:
+                continue
+            i = positions[ms]
+            if side == "bid":
+                counts["matched_rows"] += 1
+            levels = getattr(row, f"{side}_levels", ())
+            if len(levels) != 10:
+                counts["unverified_layout"] += 10
+                continue
+            for j, level in enumerate(levels):
+                if level.level != j + 1 or not level.valid:
+                    counts["invalid_or_missing"] += 1
+                    continue
+                if (getattr(level, "unit", None) != "shares" or type(level.shares) is not int
+                        or level.shares < 0 or level.shares >= 2**53):
+                    counts["unverified_quantity"] += 1
+                    continue
+                if not (prices[i, j] > 0 and prices[i, j] == level.price):
+                    counts["price_conflicts"] += 1
+                    continue
+                if exact[i, j]:
+                    counts["protected_levels"] += 1
+                    counts["quantity_conflicts"] += int(sizes[i, j] != level.shares)
+                    continue
+                counts["covered_levels"] += 1
+                counts["changed_levels"] += int(sizes[i, j] != level.shares)
+                sizes[i, j] = level.shares
+        im[size_cols] = sizes
+    counts["fallback_levels"] = int((times <= 54_090_000).sum()) * 20 - counts["covered_levels"]
+    counts["stock_fallback"] = int(not counts["covered_levels"])
+    if stats is not None:
+        stats.update(counts)
     return im
 
 
-def _elths_only_snapshot(rows: list, img: pd.DataFrame, symbol: str, l2_mod) -> pd.DataFrame:
-    """Fallback when .img is unavailable: elths snapshot + official row-set enrichment."""
-    df = _elths_rows_frame(rows)
-    if df.empty:
-        return df
-    df = l2_mod.prepare_snapshot_frame(df, symbol)
-    df["price"] = pd.to_numeric(df.get("elt_price"), errors="coerce").fillna(0.0)
-    im = pd.DataFrame({
-        "seconds": l2_mod._time_sec(img["time_ms"].to_numpy()) if len(img) else np.array([], dtype=float),
-        "price_img": img["last"].to_numpy(dtype=float) if len(img) else np.array([], dtype=float),
-        "pre_close": img["pre_close"].to_numpy(dtype=float) if len(img) else np.array([], dtype=float),
-        "cum_volume": img["total_volume_shares"].to_numpy(dtype=float) if len(img) else np.array([], dtype=float),
-    }).sort_values("seconds", kind="mergesort")
-    if len(im):
-        im = im.drop_duplicates("seconds", keep="last")
-        df = pd.merge_asof(
-            df.sort_values("seconds"), im, on="seconds", direction="backward"
-        )
-        df["pre_close"] = df["pre_close"].ffill().fillna(float(img["pre_close"].iloc[0]) if len(img) else 0.0)
-        df["cum_volume"] = df["cum_volume"].fillna(0.0)
-        df["volume"] = df["cum_volume"].diff().fillna(df["cum_volume"].iloc[0] if len(df) else 0.0).clip(lower=0.0)
-    else:
-        df["pre_close"] = 0.0
-        df["cum_volume"] = 0.0
-        df["volume"] = 0.0
-    return df.reset_index(drop=True)
-
-
-def _build_elths_frames(tck: pd.DataFrame, img: pd.DataFrame, rows: list, symbol: str):
-    """Return (snap, deal, order): .img deal/order + hybrid elths/.img snapshots."""
-    if str(TOOL_DIR) not in sys.path:
-        sys.path.insert(0, str(TOOL_DIR))
+def _build_elths_frames(tck, img, rows, symbol, *, date=None, stats=None):
     from ashare_daily import l2
 
-    def overlay(frame):
-        return _overlay_elths_on_img(frame, rows)
+    def overlay(frame, source):
+        return _overlay_elths_on_img(
+            frame, rows, symbol=symbol, date=date or img.attrs.get("header", {}).get("date"),
+            source=source, stats=stats,
+        )
 
-    snap, deal, order = l2._build_frames(
-        tck, img, symbol, overlay=overlay if rows else None
-    )
-    if rows and snap.empty:
-        snap = _elths_only_snapshot(rows, img, symbol, l2)
-    return snap, deal, order
+    return l2._build_frames(tck, img, symbol, overlay=overlay)
 
 
 def _worker(task):
-    symbols, date_str, raw_root_s, l1_path_s = task
+    symbols, date_str, raw_root_s, l1_path_s, *options = task
+    detailed = bool(options and options[0])
+    audits = []
     if str(TOOL_DIR) not in sys.path:
         sys.path.insert(0, str(TOOL_DIR))
     if ELTHS_SRC not in sys.path:
@@ -152,6 +151,8 @@ def _worker(task):
 
     l1df = pd.read_parquet(l1_path_s)
     l1df["symbol"] = l1df["symbol"].astype(str)
+    if not l1df.symbol.is_unique or not l1df.date.eq(pd.Timestamp(date_str)).all():
+        raise ValueError("Duplicate symbols or wrong L1 date")
     l1_map = {r["symbol"]: r for r in l1df.to_dict(orient="records")}
     date_iso = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}"
     raw_root = Path(raw_root_s)
@@ -162,23 +163,38 @@ def _worker(task):
         client = ThsClient(timeout=10)
         client.connect_cached(qr_timeout=2)
     except Exception as exc:  # pragma: no cover
-        return [], [("__client__", f"{type(exc).__name__}: {exc}")], 0
+        error = ([], [("__client__", f"{type(exc).__name__}: {exc}")], 0)
+        return (*error, audits) if detailed else error
     try:
         for sym in symbols:
             l1_row = l1_map.get(sym)
             if l1_row is None:
+                errors.append((sym, "Missing L1 row"))
                 continue
             try:
                 code, market = StockCodeUtil.split_suffix(sym)
                 if not code or market not in {"SH", "SZ", "BJ"}:
                     raise ValueError(f"Invalid L2 symbol {sym}")
-                erows = client.l2.history_depth10(code, date=date_iso, timeout=15)
+                result = client.l2.history_depth10_audit(code, date=date_iso, timeout=15)
+                stats = {
+                    "symbol": sym, "date": date_str, "declared": result.declared_count,
+                    "decoded": len(result.decoded), "truncated": result.truncated,
+                    "request": result.request, "output": len(result.snapshots),
+                    "date_headers": result.statuses.count("date_header"),
+                    "invalid_times": result.statuses.count("invalid_time"),
+                    "source_dates": sorted({s.trade_date for s in result.snapshots}),
+                    "returned_datatypes": result.returned_datatypes,
+                }
+                audits.append(stats)
+                if result.truncated:
+                    raise ValueError("Truncated 4096 response")
                 tck, img = l2.load_raw_for_symbol(raw_root, date_str, sym)
-                if erows:
-                    snap, deal, order = _build_elths_frames(tck, img, erows, sym)
-                else:
-                    snap, deal, order = l2._build_frames(tck, img, sym)
-                    fallback += 1
+                if tck.empty or img.empty:
+                    raise ValueError("Empty TDX input")
+                snap, deal, order = _build_elths_frames(
+                    tck, img, result.snapshots, sym, date=date_str, stats=stats
+                )
+                fallback += stats["stock_fallback"]
                 row = dict(l1_row)
                 row.update(l2.compute_frames(snap, deal, order, sym))
                 out_rows.append(row)
@@ -189,7 +205,8 @@ def _worker(task):
             client.close()
         except Exception:
             pass
-    return out_rows, errors, fallback
+    result = (out_rows, errors, fallback)
+    return (*result, audits) if detailed else result
 
 
 def main() -> int:
@@ -199,7 +216,7 @@ def main() -> int:
     ap.add_argument("--raw-root", default="")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--symbols", default="")
-    ap.add_argument("--output-dir", default="")
+    ap.add_argument("--output-dir", required=True)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--audit-dir", default="")
     args = ap.parse_args()
@@ -207,8 +224,9 @@ def main() -> int:
     if str(TOOL_DIR) not in sys.path:
         sys.path.insert(0, str(TOOL_DIR))
     from ashare_daily import l1, l2
-    from ashare_daily.common import atomic_write_parquet, data_dir, partition_path
+    from ashare_daily.common import atomic_write_parquet, data_dir, partition_path, shadow_partition_path
 
+    out_path = shadow_partition_path(args.output_dir, date_str)
     root = Path(args.data_dir) if args.data_dir else data_dir()
     raw_root = Path(args.raw_root) if args.raw_root else root.parent / "ashare_l2_raw"
     l1_path = partition_path(root, "6_ml_datasets/l1_factors", date_str)
@@ -227,7 +245,7 @@ def main() -> int:
     n_chunks = workers
     chunks = [syms[i::n_chunks] for i in range(n_chunks)]
     # round-robin preserves symbol coverage; fine
-    tasks = [(chunk, date_str, str(raw_root), str(l1_path)) for chunk in chunks if chunk]
+    tasks = [(chunk, date_str, str(raw_root), str(l1_path), True) for chunk in chunks if chunk]
     t0 = time.time()
     all_rows: list[dict] = []
     all_errors: list = []
@@ -248,7 +266,9 @@ def main() -> int:
                 done_syms += len(res[0])
                 log.info("elths worker done: rows=%d errors=%d fallback=%d elapsed=%.1fs",
                          len(res[0]), len(res[1]), res[2], time.time() - t0)
-    for rows, errs, fb in results:
+    audits = []
+    for rows, errs, fb, details in results:
+        audits.extend(details)
         all_rows.extend(rows)
         all_errors.extend(errs)
         fallback_total += fb
@@ -258,16 +278,16 @@ def main() -> int:
         df["symbol"] = df["symbol"].astype(str)
         df["date"] = pd.to_datetime(date_str)
         df = df.reindex(columns=expected_cols).sort_values("symbol").reset_index(drop=True)
-    out_path = (Path(args.output_dir) / f"dt={date_str}" / "data.parquet") if args.output_dir else partition_path(
-        root, "6_ml_datasets/l1_l2_factors", date_str
-    )
     if not df.empty:
+        df.attrs.update(source="self_built_ashare_daily", l2_source="tdx+ths")
         atomic_write_parquet(df, out_path)
     rep = {
         "date": date_str, "rows": int(len(df)), "columns": int(len(df.columns)),
         "symbols_requested": len(syms), "workers": workers,
         "errors": len(all_errors), "error_sample": all_errors[:10],
         "elths_fallback_to_img": int(fallback_total),
+        "covered_levels": sum(s.get("covered_levels", 0) for s in audits),
+        "price_conflicts": sum(s.get("price_conflicts", 0) for s in audits),
         "output": str(out_path),
         "elapsed_seconds": round(time.time() - t0, 1),
     }
@@ -275,6 +295,9 @@ def main() -> int:
     if args.audit_dir:
         ad = Path(args.audit_dir)
         ad.mkdir(parents=True, exist_ok=True)
+        (ad / f"elths_{date_str}_coverage.json").write_text(
+            json.dumps(audits, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         (ad / f"elths_{date_str}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0
 

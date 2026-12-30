@@ -6,7 +6,7 @@ Examples:
   python tools/ashare_daily/collect_l2.py --date 20261221 \
       --codes 600519.SH,000001.SZ --out-root data/ashare_l2_raw --workers 2
 
-  # full-market: build universe from official daily_forward latest date <= target date
+  # full-market: use today's L1 list, falling back to available daily bars
   python tools/ashare_daily/collect_l2.py --date 20261221 --workers 8
 
 Notes:
@@ -50,11 +50,17 @@ def find_collector_bin() -> Path:
 
 
 def build_universe_from_lake(data_dir: Path, target_date: str) -> list[str]:
-    """Return suffix-style symbols from the latest official daily_forward partition <= target_date.
+    """Use the exact L1 universe when available, including new listings.
 
-    Falls back to daily_unadjusted if daily_forward is missing.
+    Otherwise use daily_forward or, if absent, daily_unadjusted.
     """
     target = int(target_date)
+    l1 = data_dir / "6_ml_datasets/l1_factors" / f"dt={target_date}" / "data.parquet"
+    if l1.is_file():
+        symbols = pd.read_parquet(l1, columns=["symbol"]).symbol
+        if symbols.empty or symbols.isna().any() or not symbols.is_unique:
+            raise ValueError(f"{target_date}: invalid L1 collection universe")
+        return sorted(symbols.astype(str))
     for sub in ("daily_forward", "daily_unadjusted"):
         root = data_dir / "1_kline_data" / sub
         if not root.is_dir():
@@ -79,7 +85,7 @@ def build_universe_from_lake(data_dir: Path, target_date: str) -> list[str]:
     raise SystemExit(f"failed to build universe from {data_dir}/1_kline_data (target={target_date})")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Collect A-share L2 raw data via Rust collector")
     ap.add_argument("--date", required=True, help="交易日 YYYYMMDD 或 YYYY-MM-DD")
     ap.add_argument("--codes", default="", help="逗号分隔代码（可选）")
@@ -96,7 +102,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--progress-every", type=int, default=100)
     ap.add_argument("--force", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     date = "".join(ch for ch in args.date if ch.isdigit())
     if len(date) != 8:

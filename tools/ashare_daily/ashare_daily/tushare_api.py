@@ -16,7 +16,7 @@ import requests
 from .fin_schema import REPO_ROOT, cache_dir
 
 log = logging.getLogger(__name__)
-API_URL = "http://api.tushare.pro"
+API_URL = "https://api.tushare.pro"
 
 
 def _read_token() -> str:
@@ -77,7 +77,7 @@ class TushareApiClient:
             ensure_ascii=False,
         )
         path = self._cache_path(api_name, key)
-        if path.is_file() and not refresh:
+        if path.is_file() and (not refresh or self.offline):
             return pd.read_parquet(path)
         if self.offline and not path.is_file():
             raise RuntimeError(f"offline mode: no cached Tushare response for {api_name}")
@@ -167,24 +167,28 @@ class TushareApiClient:
     ) -> tuple[pd.DataFrame, str]:
         """Fetch the latest monthly ``index_weight`` snapshot up to ``as_of``."""
         end = pd.Timestamp(as_of or pd.Timestamp.today().strftime("%Y%m%d"))
-        # try up to 6 months backwards; monthly snapshots are month-end dates
+        # Query whole months to share cache entries, then apply the point-in-time
+        # cutoff. A month-end response may postdate a historical replay.
         for offset in range(6):
-            month_end = (end + pd.offsets.MonthEnd(0)).normalize()
-            month_start = month_end.replace(day=1)
-            if offset:
-                month_end = month_end - pd.offsets.MonthBegin(offset)
-                month_start = month_end.replace(day=1)
-                month_end = month_start + pd.offsets.MonthEnd(0)
-            df = self.index_weight(
-                index_code,
-                month_start.strftime("%Y%m%d"),
-                month_end.strftime("%Y%m%d"),
-                refresh=refresh,
-            )
+            month = end.to_period("M") - offset
+            try:
+                df = self.index_weight(
+                    index_code,
+                    month.start_time.strftime("%Y%m%d"),
+                    month.end_time.strftime("%Y%m%d"),
+                    refresh=refresh and not self.offline,
+                )
+            except RuntimeError as exc:
+                if self.offline and "no cached Tushare response" in str(exc):
+                    continue
+                raise
             if len(df):
-                df["trade_date"] = df["trade_date"].astype(str)
-                latest = df["trade_date"].max()
-                snap = df[df["trade_date"] == latest].copy()
+                dates = df["trade_date"].astype(str)
+                eligible = dates[dates <= end.strftime("%Y%m%d")]
+                if eligible.empty:
+                    continue
+                latest = eligible.max()
+                snap = df[dates == latest].copy()
                 return snap, latest
         return pd.DataFrame(columns=["index_code", "trade_date", "con_code", "weight"]), ""
 

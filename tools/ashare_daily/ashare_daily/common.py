@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import pandas as pd
 
@@ -33,6 +33,20 @@ def list_partition_dates(root: Path, rel: str) -> list[str]:
         if p.is_dir() and p.name.startswith("dt=") and p.name[3:].isdigit():
             out.append(p.name[3:])
     return sorted(out)
+
+
+def shadow_partition_path(output_dir, day):
+    """Require an explicit non-production destination for alternative L2 builds."""
+    if not output_dir:
+        raise ValueError("An explicit shadow --output-dir is required")
+    path = (Path(output_dir) / f"dt={day}" / "data.parquet").resolve()
+    parts = [p.casefold() for p in path.parts]
+    if any(
+        a == "6_ml_datasets" and b == "l1_l2_factors"
+        for a, b in zip(parts, parts[1:], strict=False)
+    ):
+        raise ValueError("Only a full TDX build can publish l1_l2_factors")
+    return path
 
 
 def atomic_write_parquet(df: pd.DataFrame, path: Path) -> None:

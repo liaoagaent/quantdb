@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """通达信 vipdoc 二进制文件读取器（2026-11-20 适配新版分钟线布局 + numpy 流式读取）。
 
 文件格式（每条 32 字节，小端）：
@@ -93,12 +92,12 @@ def read_day(path):
     out = []
     unpack = DAY_STRUCT.unpack_from
     for i in range(n):
-        d, o, h, l, c, amt, vol, _r = unpack(data, i * 32)
+        d, o, h, low, c, amt, vol, _r = unpack(data, i * 32)
         out.append({
             "date": d,
             "open": o / 100.0,
             "high": h / 100.0,
-            "low": l / 100.0,
+            "low": low / 100.0,
             "close": c / 100.0,
             "amount": amt,
             "volume": vol,
@@ -211,15 +210,15 @@ def read_min(path, after_date=None):
     if df.empty:
         return []
     out = []
-    for d, tu, o, h, l, c, amt, vol in zip(
+    for d, tu, o, h, low, c, amt, vol in zip(
             df["date"], df["minute"], df["open"], df["high"], df["low"],
-            df["close"], df["amount"], df["volume"]):
+            df["close"], df["amount"], df["volume"], strict=True):
         out.append({
             "date": int(d),
-            "time": "%02d:%02d" % (tu // 60, tu % 60),
+            "time": f"{tu // 60:02d}:{tu % 60:02d}",
             "open": float(o),
             "high": float(h),
-            "low": float(l),
+            "low": float(low),
             "close": float(c),
             "amount": float(amt),
             "volume": int(vol),
@@ -230,7 +229,7 @@ def read_min(path, after_date=None):
 def min_date_str(du):
     """u16 date 编码 → 'YYYYMMDD' 字符串。"""
     yy, mm, dd = _date_from_code(du)
-    return "%04d%02d%02d" % (yy, mm, dd)
+    return f"{yy:04d}{mm:02d}{dd:02d}"
 
 
 # ── 日线 numpy 向量化读取 ─────────────────────────────────────────────
@@ -250,6 +249,26 @@ _DAY_EMPTY = pd.DataFrame({
     "amount": np.empty(0, dtype="f8"),
     "volume": np.empty(0, dtype="u4"),
 })
+
+
+def quantdb_amount(yuan):
+    """Convert TDX yuan to QuantDB 万元 with the feed's float32 division."""
+    value = np.asarray(yuan, dtype=np.float32) / np.float32(10000)
+    return np.floor(value.astype(np.float64) * 100 + 0.5) / 100
+
+
+def is_stock_day_code(market, code):
+    """Validate the market as well as the prefix, excluding sh000xxx indices."""
+    prefixes = {
+        "sh": ("600", "601", "603", "605", "688", "689"),
+        "sz": ("000", "001", "002", "003", "300", "301", "302"),
+        "bj": ("920",),
+    }
+    return (
+        len(code) == 6
+        and code.isdigit()
+        and code.startswith(prefixes.get(market, ()))
+    )
 
 
 def read_day_frame(path, after_date=None):

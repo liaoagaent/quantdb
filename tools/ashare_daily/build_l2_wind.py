@@ -69,7 +69,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--symbols", default="")
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--output-dir", default="")
+    ap.add_argument("--output-dir", required=True)
     ap.add_argument("--audit-dir", default="")
     ap.add_argument("--auction-gap-ms", nargs=2, type=int, metavar=("START", "END"))
     args = ap.parse_args()
@@ -81,8 +81,9 @@ def main() -> int:
     if str(TOOL_DIR) not in sys.path:
         sys.path.insert(0, str(TOOL_DIR))
     from ashare_daily import l1, l2
-    from ashare_daily.common import atomic_write_parquet, data_dir, partition_path
+    from ashare_daily.common import atomic_write_parquet, data_dir, partition_path, shadow_partition_path
 
+    out_path = shadow_partition_path(args.output_dir, date_str)
     root = Path(args.data_dir) if args.data_dir else data_dir()
     l1_path = partition_path(root, "6_ml_datasets/l1_factors", date_str)
     if not l1_path.is_file():
@@ -123,10 +124,8 @@ def main() -> int:
         df["symbol"] = df["symbol"].astype(str)
         df["date"] = pd.to_datetime(date_str)
         df = df.reindex(columns=expected_cols).sort_values("symbol").reset_index(drop=True)
-    out_path = (Path(args.output_dir) / f"dt={date_str}" / "data.parquet") if args.output_dir else partition_path(
-        root, "6_ml_datasets/l1_l2_factors", date_str
-    )
     if not df.empty:
+        df.attrs.update(source="self_built_ashare_daily", l2_source="wind")
         atomic_write_parquet(df, out_path)
     rep = {
         "date": date_str, "wind_root": str(wind_root), "rows": int(len(df)),

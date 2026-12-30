@@ -12,6 +12,92 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ashare_daily import book_replay as replay  # noqa: E402
 
 
+def test_sz_interval_requires_all_reports_and_enough_evidence():
+    marks = np.arange(34200000, 34503000, 3000)
+    times = np.column_stack([marks + 40, marks + 50]).ravel()
+    states = np.arange((len(times) + 1) * 3).reshape(-1, 3)
+    raw = states[1::2].copy()
+    assert replay._sz_clock_interval(times, marks, raw, states, 44) == (40, 50)
+    assert replay._sz_clock_interval(times, marks[:99], raw[:99], states, 44) is None
+    raw[-1, 1] += 1
+    assert replay._sz_clock_interval(times, marks, raw, states, 44) is None
+
+
+def test_sz_equal_totals_still_require_exact_neighbors_and_stable_cuts(monkeypatch):
+    monkeypatch.setattr(replay, "_sz_clock_interval", lambda *args: (40, 50))
+    snap = pd.DataFrame(
+        {
+            f"{s}_{k}{j}": [0.0, 0.0]
+            for s in ("bid", "ask")
+            for k in ("price", "vol")
+            for j in range(1, 11)
+        }
+    )
+    snap["bid_price1"] = [1.0, 1.1]
+    snap["bid_vol1"] = 100
+    snap["ask_price1"] = 1.2
+    snap["ask_vol1"] = 20
+    sides = (
+        (
+            np.array([0, 2, 3]),
+            np.array([10000, 10000, 11000]),
+            np.array([100, -100, 100]),
+        ),
+        (np.array([1]), np.array([12000]), np.array([20])),
+    )
+    states = np.tile([0, 100, 20], (5, 1))
+
+    def cuts(last=40, existing=(), start=34200000):
+        times = start + np.array([-10, -5, 3040, 3000 + last])
+        return replay._verified_sz_cuts(
+            snap,
+            times,
+            np.array([start, start + 6000]),
+            44,
+            states,
+            states[:2],
+            sides,
+            existing,
+        )
+
+    assert cuts() == [(0, 34203, 4)]
+    assert not cuts(45)
+    assert not cuts(existing={34203})
+    assert not cuts(start=41394000)
+    assert not cuts(start=53817000)
+    def longer(first, second, duration):
+        start = 34200000
+        times = start + np.array([-10, -5, first, second])
+        return replay._verified_sz_cuts(
+            snap, times, np.array([start, start + duration]), 44,
+            states, states[:2], sides, (),
+        )
+
+    assert longer(6010, 6040, 9000) == [(0, 34206, 4)]
+    assert longer(3010, 3040, 12000) == [(0, 34203, 4)]
+    assert not longer(3010, 6040, 9000)  # Two slots contain events.
+    assert not longer(3045, 6040, 9000)  # Unstable earlier cut.
+    assert not longer(3010, 3040, 60000)  # Stale native book.
+    assert not longer(3010, 3040, 11000)  # Off-grid endpoint.
+    snap.loc[1, "ask_vol10"] = 1
+    assert not cuts()
+
+
+def test_visible_multilevel_replacement_needs_count_and_price_evidence():
+    snap = pd.DataFrame({f"bid_price{i}": [float(11-i)] for i in range(1, 11)})
+    empty = (np.array([], dtype=int),) * 3
+
+    def observed(px, qty):
+        events = np.arange(len(px)), np.array(px) * 10000, np.array(qty)
+        return replay._visible_count_change(snap, 0, [events, empty], 0, len(px))
+
+    assert observed([9, 9, 8, 8, 9], [-100, -100, -200, 200, 200])
+    assert not observed([9, 9, 8, 8, 9], [-100, -100, -200, 100, 300])
+    assert not observed([9, 9, 11, 11, 9], [-100, -100, -200, 200, 200])
+    assert not observed([9, 9, 8, 8, 9, 8], [-100, -100, -200, 100, 200, 100])
+    assert not observed([9, 9, 9, 9, 9], [-100, -100, -200, 200, 200])
+
+
 def test_cut_matches_all_totals_then_nearest_position():
     states = np.array([[0, 0, 0], [0, 320, 0], [0, 320, 100], [0, 320, 0]])
     raw = np.array([[0, 320, 0], [0, 320, 0], [0, 320, 100], [1, 320, 100]])
@@ -329,7 +415,7 @@ def test_auction_gap_is_scoped_to_the_market_heartbeat_period():
         _in_auction_gap(30, 27, False, 500, (100, 100))
 
 
-def test_overlay_preserves_replayed_gaps_and_unobserved_levels():
+def test_overlay_rejects_undated_compact_rows():
     from build_l2_elths import _overlay_elths_on_img
 
     frame = pd.DataFrame({"seconds": [34200, 34203], "price": [10, 11]}, index=[1, 4])
@@ -341,14 +427,14 @@ def test_overlay_preserves_replayed_gaps_and_unobserved_levels():
         {"time": "09:30:00", "price": 10.05, "bids": [(10, 123)], "asks": [(10.1, 234)]}
     ]
     out = _overlay_elths_on_img(frame, rows)
-    assert out.price.tolist() == [10.05, 11]
-    assert out.bid_vol1.tolist() == [123, 189]
-    assert out.ask_vol1.tolist() == [234, 189]
-    assert out.ask_price1.tolist() == [10.1, 10]
+    assert out.price.tolist() == [10, 11]
+    assert out.bid_vol1.tolist() == [189, 189]
+    assert out.ask_vol1.tolist() == [189, 189]
+    assert out.ask_price1.tolist() == [10, 10]
     assert out.bid_vol2.tolist() == [189, 189]
 
 
-def test_recovery_checks_lots_and_never_changes_price_or_trade_volume():
+def test_recovery_checks_lots_and_never_changes_price_or_trade_volume(monkeypatch):
     tck = pd.DataFrame(
         {
             "buy_order_id": [1, 0, 1, 1],
@@ -383,3 +469,31 @@ def test_recovery_checks_lots_and_never_changes_price_or_trade_volume():
     assert snap.ask_vol1.tolist() == [688.0, 688.0]
     assert snap.bid_price1.tolist() == [10.0, 10.0]
     assert snap.cum_volume.tolist() == [100, 100]
+
+    # Even a matching replay must never overwrite an exact source observation.
+    for side in ("bid", "ask"):
+        for i in range(1, 11):
+            img[f"{side}_shares_valid_{i}"] = False
+    img["bid_shares_valid_1"] = [True, False]
+    snap["bid_vol1"] = [465.0, 400.0]
+    replay.recover_shares(
+        snap, tck, img, np.array([34100.0, 34101.0, 34200.1, 34204.0])
+    )
+    assert snap.bid_vol1.tolist() == [465.0, 487.0]
+
+    for side in ("bid", "ask"):
+        for i in range(1, 11):
+            img[f"{side}_shares_valid_{i}"] = True
+    monkeypatch.setattr(
+        replay, "_recover_lots", lambda *args: pytest.fail("replayed exact sizes")
+    )
+    calls = []
+    monkeypatch.setattr(
+        replay, "_missing_sz_cuts", lambda *args: calls.append(args[2]) or []
+    )
+    prior = snap.copy()
+    offset = replay.recover_shares(
+        snap, tck, img, np.array([34100.0, 34101.0, 34200.1, 34204.0]), sz_updates=[]
+    )
+    assert offset is not None and calls == [offset]
+    pd.testing.assert_frame_equal(prior, snap)

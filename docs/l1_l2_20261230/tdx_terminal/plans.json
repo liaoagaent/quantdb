@@ -1,0 +1,281 @@
+[
+  {
+    "days": [
+      "20261217"
+    ],
+    "peers": 5218,
+    "lunch": {
+      "sz_1253": [
+        1000,
+        1194
+      ],
+      "sh_1255": [
+        795,
+        844
+      ],
+      "edge_1255": null
+    },
+    "wait": {},
+    "early_close": false,
+    "candidates": 71,
+    "weight_windows": {
+      "balanced": [
+        470.0,
+        569.0
+      ]
+    },
+    "channel_close": 0,
+    "early_gap": 0,
+    "late_close": false
+  },
+  {
+    "days": [
+      "20261218"
+    ],
+    "peers": 5218,
+    "lunch": {
+      "sz_1253": [
+        1000,
+        2000
+      ],
+      "sh_1255": [
+        0,
+        904
+      ],
+      "edge_1255": null
+    },
+    "wait": {},
+    "early_close": false,
+    "candidates": 0,
+    "weight_windows": {},
+    "channel_close": 0,
+    "early_gap": 0,
+    "late_close": false
+  },
+  {
+    "days": [
+      "20261218",
+      "20261221"
+    ],
+    "peers": 5215,
+    "lunch": {
+      "sz_1253": [
+        1195,
+        2000
+      ],
+      "sh_1255": [
+        265,
+        434
+      ],
+      "edge_1255": [
+        185,
+        434
+      ]
+    },
+    "wait": {},
+    "early_close": false,
+    "candidates": 0,
+    "weight_windows": {},
+    "channel_close": 0,
+    "early_gap": 0,
+    "late_close": false
+  },
+  {
+    "days": [
+      "20261218",
+      "20261221",
+      "20261222"
+    ],
+    "peers": 5215,
+    "lunch": {
+      "sz_1253": [
+        1195,
+        2000
+      ],
+      "sh_1255": [
+        115,
+        204
+      ],
+      "edge_1255": [
+        115,
+        1000
+      ]
+    },
+    "wait": {
+      "history": [
+        1784,
+        2255
+      ],
+      "adjacent": [
+        1664,
+        2135
+      ]
+    },
+    "early_close": false,
+    "candidates": 363,
+    "weight_windows": {
+      "core": [
+        1459,
+        2459
+      ],
+      "wait_tail": [
+        255,
+        2255
+      ],
+      "joint_1255": [
+        115,
+        204
+      ]
+    },
+    "channel_close": 0,
+    "early_gap": 0,
+    "late_close": true
+  },
+  {
+    "days": [
+      "20261218",
+      "20261221",
+      "20261222",
+      "20261223"
+    ],
+    "peers": 5215,
+    "lunch": {
+      "sz_1253": [
+        1495,
+        2000
+      ],
+      "sh_1255": null,
+      "sz_1255": [
+        0,
+        294
+      ],
+      "edge_1255": [
+        0,
+        294
+      ],
+      "prior_1255": [
+        0,
+        129
+      ]
+    },
+    "wait": {},
+    "early_close": false,
+    "candidates": 244,
+    "weight_windows": {
+      "sh_prior": [
+        0,
+        129
+      ]
+    },
+    "channel_close": 0,
+    "early_gap": 0,
+    "late_close": true
+  },
+  {
+    "days": [
+      "20261218",
+      "20261221",
+      "20261222",
+      "20261223",
+      "20261224"
+    ],
+    "peers": 5213,
+    "lunch": {
+      "sz_1253": [
+        1000,
+        2000
+      ],
+      "sh_1255": [
+        935,
+        1000
+      ],
+      "edge_1255": [
+        635,
+        1000
+      ]
+    },
+    "wait": {},
+    "early_close": true,
+    "candidates": 155,
+    "weight_windows": {
+      "joint_1255": [
+        885,
+        1000
+      ]
+    },
+    "channel_close": 0,
+    "early_gap": 14,
+    "late_close": false
+  },
+  {
+    "days": [
+      "20261218",
+      "20261221",
+      "20261222",
+      "20261223",
+      "20261224",
+      "20261225"
+    ],
+    "peers": 5217,
+    "lunch": {
+      "sz_1253": [
+        1000,
+        1194
+      ],
+      "sh_1255": null,
+      "sz_1255": [
+        0,
+        594
+      ],
+      "edge_1255": [
+        0,
+        594
+      ],
+      "prior_1255": [
+        475,
+        904
+      ]
+    },
+    "wait": {
+      "stability": [
+        -9201,
+        -8365
+      ],
+      "history": [
+        -9486,
+        -8825
+      ]
+    },
+    "early_close": false,
+    "candidates": 441,
+    "weight_windows": {
+      "core": [
+        -9513,
+        -8513
+      ],
+      "wait_tail": [
+        -10365,
+        -8365
+      ],
+      "sh_wait": [
+        -10281,
+        -8031
+      ],
+      "sh_prior": [
+        475,
+        904
+      ],
+      "sh_sparse": [
+        689,
+        7689
+      ],
+      "sh_median": [
+        -10460,
+        -8460
+      ]
+    },
+    "channel_close": 5,
+    "early_gap": 0,
+    "late_close": false
+  }
+]

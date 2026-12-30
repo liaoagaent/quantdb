@@ -1,5 +1,4 @@
-# -*- coding: utf-8 -*-
-"""通达信 vipdoc 日线 → QuantDB daily_unadjusted parquet 同步工具（流式，2026-11-20）。
+r"""通达信 vipdoc 日线 → QuantDB daily_unadjusted parquet 同步工具（流式，2026-11-20）。
 
 用法:
     python tdx_day_to_quantdb.py                # 增量：同步所有 ≥FLOOR 的交易日
@@ -24,26 +23,17 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tdx_reader import read_day_frame  # noqa: E402
+from tdx_reader import is_stock_day_code, quantdb_amount, read_day_frame  # noqa: E402
 
 TDX_VIPDOC = Path(r"D:\softwore\tdx\vipdoc")
 QUANTDB_DIR = Path(r"D:\gitProject\QuantMind\data\quantdb")
 FLOOR = 20261118  # 只接管此日期（含）之后的交易日
 
-# A 股股票代码前缀白名单（对齐湖内历史分区口径；000 段含 sh000xxx 大盘指数）
-PREFIX_WHITELIST = {
-    "000", "001", "002", "003",          # 深主板
-    "300", "301", "302",                 # 创业板
-    "600", "601", "603", "605",          # 沪主板
-    "688", "689",                        # 科创板
-    "920",                               # 北交所
-}
-
 
 def iter_tdx_codes(market: str):
     """枚举 vipdoc/<market>/lday/ 下股票代码 .day 文件，返回 [(code6, path)]。
 
-    过滤：文件名 <mk><code6>.day 且 code6 前 3 位在 PREFIX_WHITELIST。
+    市场与股票代码段必须同时匹配，沪市 000 段是指数。
     """
     d = TDX_VIPDOC / market / "lday"
     if not d.is_dir():
@@ -53,7 +43,7 @@ def iter_tdx_codes(market: str):
         if len(stem) != 8 or stem[:2].lower() != market:
             continue
         code = stem[2:]
-        if code.isdigit() and code[:3] in PREFIX_WHITELIST:
+        if is_stock_day_code(market, code):
             yield code, p
 
 
@@ -105,7 +95,7 @@ def build_day_partition(target: int) -> pd.DataFrame:
         return pd.DataFrame(columns=cols)
     big = pd.concat(frames, ignore_index=True)
     big["volume"] = big["volume"].astype("float64")   # 对齐湖 schema：日线 volume=float64
-    big["amount"] = big["amount"] / 10000.0           # 元 → 万元
+    big["amount"] = quantdb_amount(big["amount"])
     big["time"] = pd.to_datetime(big["date"].astype(str), format="%Y%m%d")
     out = big[["symbol", "time", "open", "high", "low", "close", "volume", "amount"]]
     return out.sort_values("symbol").reset_index(drop=True)
