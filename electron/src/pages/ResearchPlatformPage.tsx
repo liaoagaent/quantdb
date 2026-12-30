@@ -38,6 +38,7 @@ import {
 } from 'antd';
 import type { ColumnsType, ColumnType } from 'antd/es/table';
 import { PAGE_LAYOUT } from '../config/pageLayout';
+import { PageHeader } from '../components/layout/PageHeader';
 import {
   StockPoolSelectField,
   type StockPoolSelection,
@@ -73,6 +74,13 @@ import {
   safeNum,
 } from '../features/research/utils/formatters';
 import { normalizeSymbol } from '../utils/portfolioUtils';
+import {
+  useRealtimeSnapshots,
+  REALTIME_POLL_INTERVAL_MS,
+  normalizeTradeDate,
+  canAppendRealtimeBar,
+  type RealtimeSnapshot,
+} from '../services/realtimeSnapshotService';
 import {
   flattenProjectedValues,
   mergePoolFeatures,
@@ -397,7 +405,7 @@ const FILTER_SECTIONS: FilterSectionConfig[] = [
     key: 'common',
     label: '核心指标',
     fields: [
-      { key: 'minScore', label: '模型分数 (≥)', step: 0.01 },
+      { key: 'minScore', label: '模型分数 (≥)', step: 0.01, precision: 2 },
     ],
   },
   {
@@ -538,7 +546,7 @@ const ResearchMetricCard: React.FC<{
 }> = ({ icon: Icon, label, value, subLabel, accentColor }) => (
   <motion.div
     whileHover={{ y: -4, transition: { type: 'spring', stiffness: 400, damping: 15 } }}
-    className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition-all duration-300 hover:shadow-md hover:border-slate-300"
+    className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-300 hover:border-slate-300"
   >
     {/* 背景微光晕 */}
     <div
@@ -750,7 +758,15 @@ export const ResearchPlatformPage: React.FC = () => {
     const config = PRESET_FILTER_MAP[presetName];
     if (!config) return;
 
+    const needsFeatureFields = Object.keys(config).some((k) => k !== 'scoreTopPercent');
+    if (needsFeatureFields && universeFeaturesLoading) {
+      message.warning('量化特征仍在加载中，请稍后再试');
+      return;
+    }
+
     const next = cloneFilters(DEFAULT_RESEARCH_FILTERS);
+    let appliedCount = 0;
+    const missingFields: string[] = [];
 
     /**
      * 按当前池的分位数取阈值。
@@ -769,51 +785,85 @@ export const ResearchPlatformPage: React.FC = () => {
       return xs[idx];
     };
 
+    const roundValue = (val: number, digits = 2): number => {
+      const factor = 10 ** digits;
+      return Math.round(val * factor) / factor;
+    };
+
     /** 取该字段的高分位作为下限（选“强”的一端） */
     const setMin = (
       key: keyof ResearchFiltersState,
       field: keyof ResearchStockRow,
+      label: string,
       percentile: number,
-      upper: number
+      upper: number,
+      digits = 2
     ): void => {
       const cut = quantile(field, percentile);
-      if (cut !== null) (next[key] as [number, number]) = [cut, upper];
+      if (cut === null) {
+        missingFields.push(label);
+        return;
+      }
+      (next[key] as [number, number]) = [roundValue(cut, digits), upper];
+      appliedCount += 1;
     };
 
     /** 取该字段的低分位作为上限（选“低/便宜”的一端） */
     const setMax = (
       key: keyof ResearchFiltersState,
       field: keyof ResearchStockRow,
+      label: string,
       percentile: number,
-      lower: number
+      lower: number,
+      digits = 2
     ): void => {
       const cut = quantile(field, percentile);
-      if (cut !== null) (next[key] as [number, number]) = [lower, cut];
+      if (cut === null) {
+        missingFields.push(label);
+        return;
+      }
+      (next[key] as [number, number]) = [lower, roundValue(cut, digits)];
+      appliedCount += 1;
     };
 
     // 模型评分没有固定量纲（不同模型/批次可能整体为负），绝对阈值会失效
     if (config.scoreTopPercent !== undefined) {
       const cut = quantile('score', 1 - config.scoreTopPercent / 100);
-      if (cut !== null) next.minScore = cut;
+      if (cut !== null) {
+        next.minScore = roundValue(cut, 2);
+        appliedCount += 1;
+      } else {
+        missingFields.push('模型分数');
+      }
     }
 
-    if (config.roeTop !== undefined) setMin('roeRange', 'roe', 1 - config.roeTop, 100000);
-    if (config.totalMvTop !== undefined) setMin('totalMvRange', 'totalMv', 1 - config.totalMvTop, 1000000);
-    if (config.turnoverTop !== undefined) setMin('turnoverRange', 'turnoverRate', 1 - config.turnoverTop, 100000);
-    if (config.amountTop !== undefined) setMin('amountRange', 'amount', 1 - config.amountTop, 100000);
-    if (config.volStd20Top !== undefined) setMin('volStd20Range', 'volStd20', 1 - config.volStd20Top, 100000);
+    if (config.roeTop !== undefined) setMin('roeRange', 'roe', 'ROE', 1 - config.roeTop, 100000);
+    if (config.totalMvTop !== undefined) setMin('totalMvRange', 'totalMv', '总市值', 1 - config.totalMvTop, 1000000, 0);
+    if (config.turnoverTop !== undefined) setMin('turnoverRange', 'turnoverRate', '换手率', 1 - config.turnoverTop, 100000);
+    if (config.amountTop !== undefined) setMin('amountRange', 'amount', '成交额', 1 - config.amountTop, 100000, 0);
+    if (config.volStd20Top !== undefined) setMin('volStd20Range', 'volStd20', '20日波动率', 1 - config.volStd20Top, 100000, 4);
 
-    if (config.maGap20Bottom !== undefined) setMax('maGap20Range', 'maGap20', config.maGap20Bottom, -100000);
-    if (config.rsiBottom !== undefined) setMax('rsiRange', 'rsi', config.rsiBottom, 0);
-    if (config.peBottom !== undefined) setMax('peRange', 'pe', config.peBottom, 0);
-    if (config.pbBottom !== undefined) setMax('pbRange', 'pb', config.pbBottom, 0);
+    if (config.maGap20Bottom !== undefined) setMax('maGap20Range', 'maGap20', '20日乖离率', config.maGap20Bottom, -100000);
+    if (config.rsiBottom !== undefined) setMax('rsiRange', 'rsi', 'RSI(6日)', config.rsiBottom, 0);
+    if (config.peBottom !== undefined) setMax('peRange', 'pe', 'PE', config.peBottom, 0);
+    if (config.pbBottom !== undefined) setMax('pbRange', 'pb', 'PB', config.pbBottom, 0);
+
+    if (appliedCount === 0) {
+      const reason = missingFields.length ? `缺少「${missingFields.join('、')}」数据` : '当前候选池无有效数据';
+      message.warning(`${reason}，无法应用模板：${presetName}`);
+      return;
+    }
 
     setDraftFilters(next);
     setAppliedFilters(cloneFilters(next));
     setActivePreset(presetName);
     setCandidatePage(1);
-    message.success(`已应用模板：${presetName}`);
-  }, [enrichedPool]);
+    if (missingFields.length > 0) {
+      message.warning(`已应用模板：${presetName}（缺少「${missingFields.join('、')}」数据，已跳过对应条件）`);
+    } else {
+      message.success(`已应用模板：${presetName}`);
+    }
+  }, [enrichedPool, universeFeaturesLoading]);
 
   /* ------------------------------ 数据加载 ------------------------------ */
 
@@ -1141,17 +1191,17 @@ export const ResearchPlatformPage: React.FC = () => {
         if (vr != null && vr < appliedFilters.volRatio20Range) return;
       }
 
-      // --- 通用区间条件（仅改动过的才参与） ---
+      // --- 通用区间条件（仅改动过的才参与；已激活的条件不再放行缺失值/非有限值） ---
       for (const binding of activeRangeFilters) {
         const [min, max] = appliedFilters[binding.filterKey] as [number, number];
         const raw = item[binding.field];
         if (raw == null) {
-          if (!binding.coerceZero) continue;
+          if (!binding.coerceZero) return;
           if (0 < min || 0 > max) return;
           continue;
         }
         const value = Number(raw);
-        if (!Number.isFinite(value)) continue;
+        if (!Number.isFinite(value)) return;
         if (value < min || value > max) return;
       }
 
@@ -1188,6 +1238,94 @@ export const ResearchPlatformPage: React.FC = () => {
     [filteredRows, candidatePage, candidatePageSize]
   );
 
+  // 远端行情 Redis（quantmindai.cn db3）30 秒轮询：仅对当前页标的 + 详情弹窗标的拉取，
+  // 严格遵循 QuantDB 为主、Redis 仅补齐 QuantDB 尚未入库的当日涨跌幅与未来收益。
+  const liveTargetSymbols = React.useMemo(() => {
+    const syms = visibleCandidateRows.map((r) => normalizeSymbol(r.code)).filter(Boolean);
+    if (selectedStockKey) {
+      const hit = filteredRows.find((r) => r.key === selectedStockKey);
+      if (hit) syms.push(normalizeSymbol(hit.code));
+    }
+    return syms;
+  }, [visibleCandidateRows, filteredRows, selectedStockKey]);
+
+  const { snapshots: liveSnapshots } = useRealtimeSnapshots(liveTargetSymbols, {
+    enabled: liveTargetSymbols.length > 0 && currentMarket === 'CN',
+    intervalMs: REALTIME_POLL_INTERVAL_MS,
+  });
+
+  const applyRealtimeFallback = React.useCallback(
+    (row: ResearchStockRow): { row: ResearchStockRow; patched: boolean } => {
+      if (!selectedDate) return { row, patched: false };
+      const snap: RealtimeSnapshot | undefined = liveSnapshots[normalizeSymbol(row.code)];
+      if (!snap || !snap.trade_date) return { row, patched: false };
+
+      const normDate = (raw: string) => {
+        const s = String(raw || '').trim();
+        if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+        return s.slice(0, 10);
+      };
+      const selDateNorm = normDate(selectedDate);
+      const snapDateNorm = normDate(snap.trade_date);
+      const selMs = Date.parse(`${selDateNorm}T00:00:00Z`);
+      const snapMs = Date.parse(`${snapDateNorm}T00:00:00Z`);
+      if (!Number.isFinite(selMs) || !Number.isFinite(snapMs)) return { row, patched: false };
+      const gapDays = Math.round((snapMs - selMs) / 86_400_000);
+      if (gapDays < 0) return { row, patched: false };
+
+      let patched = false;
+      const next: ResearchStockRow = { ...row };
+
+      // 1) 当日批次且 QuantDB 尚未入库：补齐当日涨跌幅与现价
+      if (gapDays === 0) {
+        if (next.latestChange == null) {
+          next.latestChange = snap.change_pct;
+          patched = true;
+        }
+        if (next.closePrice == null || next.closePrice <= 0) {
+          next.closePrice = snap.price;
+          patched = true;
+        }
+        return { row: patched ? next : row, patched };
+      }
+
+      // 2) 近期历史批次且 QuantDB 尚未回填对应未来收益：用实时现价相对基准日收盘价估算；
+      //    一旦 QuantDB 入库真实 return_*，字段非空，此处自动跳过、完全以 QuantDB 为主。
+      const baseClose =
+        next.closePrice != null && next.closePrice > 0
+          ? next.closePrice
+          : gapDays <= 4
+            ? snap.pre_close
+            : null;
+      if (baseClose != null && baseClose > 0) {
+        const liveRet = Number((((snap.price - baseClose) / baseClose) * 100).toFixed(4));
+        if (next.return1d == null && gapDays <= 4) {
+          next.return1d = liveRet;
+          patched = true;
+        } else if (next.return1d != null && next.return3d == null && gapDays >= 3 && gapDays <= 7) {
+          next.return3d = liveRet;
+          patched = true;
+        } else if (next.return3d != null && next.return5d == null && gapDays >= 5 && gapDays <= 11) {
+          next.return5d = liveRet;
+          patched = true;
+        }
+      }
+
+      return { row: patched ? next : row, patched };
+    },
+    [liveSnapshots, selectedDate],
+  );
+
+  const { visibleRowsWithLive, hasLivePatchedRows } = React.useMemo(() => {
+    let anyPatched = false;
+    const rows = visibleCandidateRows.map((r) => {
+      const res = applyRealtimeFallback(r);
+      if (res.patched) anyPatched = true;
+      return res.row;
+    });
+    return { visibleRowsWithLive: rows, hasLivePatchedRows: anyPatched };
+  }, [visibleCandidateRows, applyRealtimeFallback]);
+
   React.useEffect(() => {
     if (!filteredRows.length) {
       setSelectedStockKey(null);
@@ -1198,11 +1336,11 @@ export const ResearchPlatformPage: React.FC = () => {
     }
   }, [filteredRows, selectedStockKey]);
 
-  // 详情弹窗：全池投影已在 enrichedPool 合并，直接取已富化的行
-  const selectedStock = React.useMemo(
-    () => filteredRows.find((item) => item.key === selectedStockKey) || null,
-    [filteredRows, selectedStockKey]
-  );
+  // 详情弹窗：全池投影已在 enrichedPool 合并，叠加实时兜底（QuantDB 已有值时不覆盖）
+  const selectedStock = React.useMemo(() => {
+    const raw = filteredRows.find((item) => item.key === selectedStockKey) || null;
+    return raw ? applyRealtimeFallback(raw).row : null;
+  }, [filteredRows, selectedStockKey, applyRealtimeFallback]);
 
   /* ------------------------------ 表格列 ------------------------------ */
 
@@ -1237,8 +1375,10 @@ export const ResearchPlatformPage: React.FC = () => {
     const profitabilityScore = clamp(roe <= 0 ? 0 : (roe / 50) * 100, 0, 100);
     const momentumScore = clamp(safeNum(selectedStock.rsi, 0), 0, 100);
     const activityScore = clamp((safeNum(selectedStock.turnoverRate, 0) / 30) * 100, 0, 100);
-    // 波动率越低得分越高（0.05 日波动率视为满档风险）
-    const stabilityScore = clamp(100 - (safeNum(selectedStock.volStd20, 0) / 0.05) * 100, 0, 100);
+    // 波动率越低得分越高（5% 日波动率视为满档风险；兼容小数 0.05 与百分数 5.0 两种口径）
+    const rawVol20 = safeNum(selectedStock.volStd20, 0);
+    const volStd20Pct = rawVol20 > 0 ? (rawVol20 <= 1 ? rawVol20 * 100 : rawVol20) : 0;
+    const stabilityScore = clamp(100 - (volStd20Pct / 5) * 100, 0, 100);
 
     return {
       indicator: [
@@ -1322,35 +1462,65 @@ export const ResearchPlatformPage: React.FC = () => {
     if (selectedDate && /^\d{4}-\d{2}/.test(selectedDate)) setCalendarMonth(selectedDate.slice(0, 7));
   }, [selectedDate]);
 
+  // 合并 QuantDB 日 K 与今日实时快照（仅当本地 K 线与远程快照连续同步时追加今日柱子）
+  const { klineSeries, liveKlineDate } = React.useMemo(() => {
+    if (!klineData.length || !selectedStock) {
+      return { klineSeries: klineData, liveKlineDate: null as string | null };
+    }
+    const snap = liveSnapshots[normalizeSymbol(selectedStock.code)];
+    if (!snap || !snap.trade_date) {
+      return { klineSeries: klineData, liveKlineDate: null as string | null };
+    }
+    const lastBar = klineData[klineData.length - 1];
+    if (!canAppendRealtimeBar({ lastBar, snapshot: snap, adjust: 'qfq' })) {
+      return { klineSeries: klineData, liveKlineDate: null as string | null };
+    }
+    const snapDate = normalizeTradeDate(snap.trade_date);
+    return {
+      klineSeries: [
+        ...klineData,
+        {
+          date: snapDate,
+          open: snap.open,
+          high: snap.high,
+          low: snap.low,
+          close: snap.price,
+          volume: snap.volume > 0 ? snap.volume * 100 : 0,
+        },
+      ],
+      liveKlineDate: snapDate,
+    };
+  }, [klineData, selectedStock, liveSnapshots]);
+
   // K 线图表配置
   const klineOption = React.useMemo(() => {
-    if (!klineData.length) return null;
+    if (!klineSeries.length) return null;
 
     // 提取预测日期基准线（选中数据日，pred.parquet 口径）
     const predictionDate = inferenceDate;
 
-    const dates = klineData.map((d) => d.date);
+    const dates = klineSeries.map((d) => d.date);
     // 逐根显式着色：涨（close>=open）红、跌绿，避免依赖 itemStyle 回调
-    const ohlc = klineData.map((d) => {
+    const ohlc = klineSeries.map((d) => {
       const color = d.close >= d.open ? '#ef4444' : '#22c55e';
       return {
         value: [d.open, d.close, d.low, d.high],
         itemStyle: { color, color0: color, borderColor: color, borderColor0: color },
       };
     });
-    const volumes = klineData.map((d) => d.volume);
+    const volumes = klineSeries.map((d) => d.volume);
 
     // 计算移动平均线
     const calculateMA = (dayCount: number) => {
       const result: Array<number | string> = [];
-      for (let i = 0, len = klineData.length; i < len; i++) {
+      for (let i = 0, len = klineSeries.length; i < len; i++) {
         if (i < dayCount - 1) {
           result.push('-');
           continue;
         }
         let sum = 0;
         for (let j = 0; j < dayCount; j++) {
-          sum += klineData[i - j].close;
+          sum += klineSeries[i - j].close;
         }
         result.push(+(sum / dayCount).toFixed(2));
       }
@@ -1360,28 +1530,15 @@ export const ResearchPlatformPage: React.FC = () => {
     const ma5 = calculateMA(5);
     const ma10 = calculateMA(10);
 
-    // 以预测日为中心，左右各 30 天的默认缩放窗口
+    // 默认缩放窗口：只显示最近 60 根日 K（更早数据仍保留，可缩放查看）
+    const DEFAULT_VISIBLE_BARS = 60;
     const zoomWindow = (() => {
-      if (!predictionDate || dates.length <= 1) return { start: 0, end: 100 };
-      const idx = dates.indexOf(predictionDate);
-      if (idx === -1) return { start: 0, end: 100 };
-
-      let startIdx = idx - 30;
-      let endIdx = idx + 30;
-
-      if (endIdx > dates.length - 1) {
-        const overflow = endIdx - (dates.length - 1);
-        endIdx = dates.length - 1;
-        startIdx = Math.max(0, startIdx - overflow);
-      }
-      if (startIdx < 0) {
-        startIdx = 0;
-        endIdx = Math.min(dates.length - 1, startIdx + 60);
-      }
+      if (dates.length <= 1) return { start: 0, end: 100 };
+      if (dates.length <= DEFAULT_VISIBLE_BARS) return { start: 0, end: 100 };
 
       const totalPoints = dates.length - 1;
-      if (totalPoints <= 0) return { start: 0, end: 100 };
-      return { start: (startIdx / totalPoints) * 100, end: (endIdx / totalPoints) * 100 };
+      const startIdx = dates.length - DEFAULT_VISIBLE_BARS;
+      return { start: (startIdx / totalPoints) * 100, end: 100 };
     })();
 
     return {
@@ -1402,11 +1559,12 @@ export const ResearchPlatformPage: React.FC = () => {
         formatter: (params: any[]) => {
           if (!params?.length) return '';
           const idx = params[0].dataIndex;
-          const d = klineData[idx];
+          const d = klineSeries[idx];
           if (!d) return '';
+          const liveTag = d.date === liveKlineDate ? ' <span style="color: #4f46e5;">[实时]</span>' : '';
           return `
             <div style="font-size: 11px;">
-              <div style="font-weight: bold; margin-bottom: 4px;">${d.date} ${d.date === predictionDate ? '<span style="color: #3b82f6;">[预测基准]</span>' : ''}</div>
+              <div style="font-weight: bold; margin-bottom: 4px;">${d.date} ${d.date === predictionDate ? '<span style="color: #3b82f6;">[预测基准]</span>' : ''}${liveTag}</div>
               <div style="display: grid; grid-template-cols: 1fr 1fr; gap: 8px;">
                 <div>开盘: ${d.open.toFixed(2)}</div>
                 <div>收盘: ${d.close.toFixed(2)}</div>
@@ -1489,14 +1647,14 @@ export const ResearchPlatformPage: React.FC = () => {
           barMaxWidth: 20,
           itemStyle: {
             color: (params: any) => {
-              const d = klineData[params.dataIndex];
+              const d = klineSeries[params.dataIndex];
               return d?.close >= d?.open ? '#ef4444' : '#22c55e';
             },
           },
         },
       ],
     };
-  }, [klineData, inferenceDate]);
+  }, [klineSeries, inferenceDate, liveKlineDate]);
 
   /* ------------------------------ 概览统计 ------------------------------ */
 
@@ -1752,40 +1910,48 @@ export const ResearchPlatformPage: React.FC = () => {
       <div className={`${PAGE_LAYOUT.outerClass} research-platform-page`}>
         {/* 左右分栏各自独立滚动：桌面宽度下外层框架不再整体滚动，左侧筛选区保持固定 */}
         <div className={`${PAGE_LAYOUT.frameClass} custom-scrollbar overflow-y-auto xl:overflow-hidden`}>
-          <header className={`${PAGE_LAYOUT.headerClass}`} style={{ height: `${PAGE_LAYOUT.headerHeight}px` }}>
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600">
-                <Microscope className="h-5 w-5" />
-              </div>
-              <div>
-                <div className="flex items-baseline gap-2">
-                  <h1 className="text-lg font-bold tracking-tight text-slate-900">投研平台 ({marketConfig.label})</h1>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-slate-500">Professional Quant Workspace</p>
-                </div>
-                <p className="mt-0.5 whitespace-nowrap text-[11px] font-semibold text-slate-800">
-                  注：本页收益均为未来收益，用于评测模型在过去某一时期的推理结果在随后区间的真实表现。
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                icon={<RefreshCw className="h-4 w-4" />}
-                className={BUTTON_STYLES.headerRefresh}
-                loading={overviewLoading || syncing}
-                onClick={handleSyncCandidates}
-              >
-                刷新数据
-              </Button>
-              <Button
-                icon={<Download className="h-4 w-4" />}
-                className={BUTTON_STYLES.headerSave}
-                onClick={handleExportCSV}
-                disabled={filteredRows.length === 0}
-              >
-                导出结果
-              </Button>
-            </div>
-          </header>
+          <PageHeader
+            eyebrow="RESEARCH PLATFORM"
+            market={currentMarket.toUpperCase()}
+            title="投研平台"
+            badge={
+              <span className="rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-600">
+                {marketConfig.label}
+              </span>
+            }
+            subtitle={
+              <>
+                <span className="whitespace-nowrap font-medium text-slate-500">
+                  本页收益均为未来收益，用于评测模型过去某时期推理结果的真实表现。
+                </span>
+                {hasLivePatchedRows && (
+                  <span className="shrink-0 rounded-full border border-indigo-100 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-600">
+                    实时行情补齐 · 30s
+                  </span>
+                )}
+              </>
+            }
+            right={
+              <>
+                <Button
+                  icon={<RefreshCw className="h-4 w-4" />}
+                  className={BUTTON_STYLES.headerRefresh}
+                  loading={overviewLoading || syncing}
+                  onClick={handleSyncCandidates}
+                >
+                  刷新数据
+                </Button>
+                <Button
+                  icon={<Download className="h-4 w-4" />}
+                  className={BUTTON_STYLES.headerSave}
+                  onClick={handleExportCSV}
+                  disabled={filteredRows.length === 0}
+                >
+                  导出结果
+                </Button>
+              </>
+            }
+          />
 
           <div className="flex min-h-0 flex-1 flex-col">
             {/* 底部按 Dock 高度预留，并上探 12px 让左右两栏尽量吃满可视高度 */}
@@ -1991,7 +2157,7 @@ export const ResearchPlatformPage: React.FC = () => {
                       />
                     </div>
 
-                    <div className="absolute bottom-0 left-0 right-0 z-40 rounded-b-3xl border-t border-slate-200/80 bg-white/95 px-4 py-3 shadow-[0_-10px_30px_-15px_rgba(0,0,0,0.1)] backdrop-blur-xl supports-[backdrop-filter]:bg-white/90">
+                    <div className="absolute bottom-0 left-0 right-0 z-40 rounded-b-3xl border-t border-slate-200/80 bg-white/95 px-4 py-3 shadow-sm backdrop-blur-xl supports-[backdrop-filter]:bg-white/90">
                       <div className="mb-2 text-center text-[10px] font-medium text-slate-500">
                         {universeFeaturesLoading ? (
                           <span className="text-indigo-600">⏳ 正在加载 QuantDB 因子（{candidatePool.length} 只）…</span>
@@ -2008,7 +2174,7 @@ export const ResearchPlatformPage: React.FC = () => {
                         <Button
                           size="small"
                           type="primary"
-                          className={`flex-1 rounded-xl text-[11px] font-black shadow-md transition-all ${
+                          className={`flex-1 rounded-xl text-[11px] font-black shadow-sm transition-all ${
                             hasPendingFilterChanges
                               ? 'bg-indigo-600 hover:-translate-y-0.5 hover:bg-indigo-500'
                               : 'border-none bg-slate-300 text-slate-50 shadow-none'
@@ -2074,7 +2240,7 @@ export const ResearchPlatformPage: React.FC = () => {
                     <motion.div
                       initial={{ opacity: 0, y: 15 }}
                       animate={{ opacity: 1, y: 0 }}
-                      className="glass-panel mb-4 flex-shrink-0 rounded-2xl border border-white/60 bg-white/40 p-4 shadow-xl shadow-slate-200/50"
+                      className="glass-panel mb-4 flex-shrink-0 rounded-2xl border border-white/60 bg-white/40 p-4 shadow-sm"
                     >
                       <div className="flex flex-col justify-between gap-3 border-b border-slate-100/60 pb-3 md:flex-row md:items-end">
                         <div className="space-y-1">
@@ -2087,7 +2253,7 @@ export const ResearchPlatformPage: React.FC = () => {
                               {availableModels.find((item) => item.modelId === selectedModelId)?.name || '未选择模型'}
                             </h2>
                             {selectedDate && (
-                              <div className="mb-0.5 flex items-center gap-1 rounded-lg bg-slate-900 px-2 py-0.5 text-[10px] font-black text-white shadow-lg shadow-slate-900/20">
+                              <div className="mb-0.5 flex items-center gap-1 rounded-lg bg-slate-900 px-2 py-0.5 text-[10px] font-black text-white shadow-sm">
                                 <Activity className="h-2.5 w-2.5" />
                                 {selectedDate}
                               </div>
@@ -2203,7 +2369,7 @@ export const ResearchPlatformPage: React.FC = () => {
                               onClick={() => setSortKey(item.key)}
                               className={`min-w-[48px] whitespace-nowrap rounded-xl px-2 py-1.5 text-[10.5px] font-black transition-all ${
                                 sortKey === item.key
-                                  ? 'scale-[1.02] bg-slate-800 text-white shadow-lg shadow-slate-400/20'
+                                  ? 'scale-[1.02] bg-slate-800 text-white shadow-sm'
                                   : 'text-slate-500 hover:bg-white hover:text-slate-700'
                               }`}
                             >
@@ -2228,7 +2394,7 @@ export const ResearchPlatformPage: React.FC = () => {
                           className={FIELD_STYLES.table}
                           rowKey="key"
                           columns={columns}
-                          dataSource={visibleCandidateRows}
+                          dataSource={visibleRowsWithLive}
                           pagination={false}
                           scroll={{ x: candidateScrollX }}
                           size="middle"
@@ -2336,11 +2502,17 @@ export const ResearchPlatformPage: React.FC = () => {
                 </div>
                 <div className="flex min-h-[64px] flex-col items-center justify-center rounded-xl bg-slate-50 p-3 text-center">
                   <div className="text-[9px] font-bold text-slate-400">20日波动</div>
-                  <div className="text-lg font-black leading-7 text-amber-500">{fmtPositiveOrDash(selectedStock.volStd20, 2)}</div>
+                  <div className="text-lg font-black leading-7 text-amber-500">
+                    {selectedStock.volStd20 != null && selectedStock.volStd20 > 0
+                      ? `${(selectedStock.volStd20 <= 1 ? selectedStock.volStd20 * 100 : selectedStock.volStd20).toFixed(2)}%`
+                      : '-'}
+                  </div>
                 </div>
                 <div className="flex min-h-[64px] flex-col items-center justify-center rounded-xl bg-slate-50 p-3 text-center">
                   <div className="text-[9px] font-bold text-slate-400">换手率</div>
-                  <div className="text-lg font-black leading-7 text-indigo-500">{fmtPositiveOrDash(selectedStock.turnoverRate, 1, '%')}</div>
+                  <div className="text-lg font-black leading-7 text-indigo-500">
+                    {selectedStock.turnoverRate == null ? '-' : fmtPercent2(selectedStock.turnoverRate)}
+                  </div>
                 </div>
               </div>
               <div className="rounded-2xl border border-slate-100 bg-slate-50/50 p-2">
@@ -2378,11 +2550,11 @@ export const ResearchPlatformPage: React.FC = () => {
               </div>
               <div className="grid grid-cols-5 gap-2">
                 {[
-                  { label: 'MA5', val: fmt2(selectedStock.ma5) },
-                  { label: 'MA10', val: fmt2(selectedStock.ma10) },
-                  { label: 'MA20', val: fmt2(selectedStock.ma20) },
-                  { label: 'MA60', val: fmt2(selectedStock.ma60) },
-                  { label: '利润增长', val: fmtPercent2(selectedStock.profitGrowth) },
+                  { label: 'MA5', val: fmtPositiveOrDash(selectedStock.ma5, 2) },
+                  { label: 'MA10', val: fmtPositiveOrDash(selectedStock.ma10, 2) },
+                  { label: 'MA20', val: fmtPositiveOrDash(selectedStock.ma20, 2) },
+                  { label: 'MA60', val: fmtPositiveOrDash(selectedStock.ma60, 2) },
+                  { label: '利润增长', val: selectedStock.profitGrowth == null ? '-' : fmtPercent2(selectedStock.profitGrowth) },
                 ].map((item) => (
                   <div key={item.label} className="rounded-lg border border-slate-50 bg-slate-50/50 p-2 text-center">
                     <div className="text-[8px] font-bold text-slate-400">{item.label}</div>
@@ -2399,17 +2571,17 @@ export const ResearchPlatformPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-6">
                 {[
                   { label: '模型分数', val: safeNum(selectedStock.score, 0).toFixed(3) },
-                  { label: '成交额', val: `${safeNum(selectedStock.amount, 0).toFixed(2)} 亿` },
-                  { label: '换手率', val: fmtPercent2(selectedStock.turnoverRate) },
-                  { label: '涨跌幅', val: fmtSignedPercent2(selectedStock.latestChange) },
+                  { label: '成交额', val: selectedStock.amount == null ? '-' : `${selectedStock.amount.toFixed(2)} 亿` },
+                  { label: '换手率', val: selectedStock.turnoverRate == null ? '-' : fmtPercent2(selectedStock.turnoverRate) },
+                  { label: '涨跌幅', val: fmtNullableSignedPercent2(selectedStock.latestChange) },
                   { label: '1日收益', val: fmtNullableSignedPercent2(selectedStock.return1d) },
                   { label: '3日收益', val: fmtNullableSignedPercent2(selectedStock.return3d) },
                   { label: '5日收益', val: fmtNullableSignedPercent2(selectedStock.return5d) },
                   { label: '行业', val: selectedStock.sector || '-' },
                   { label: '概念', val: (selectedStock.conceptTags || []).slice(0, 3).join(' / ') || selectedStock.concept || '-' },
                   { label: '指数', val: (selectedStock.indexTags || []).slice(0, 3).join(' / ') || '-' },
-                  { label: '总市值', val: `${safeNum(selectedStock.totalMv, 0).toFixed(2)} 亿` },
-                  { label: '流通市值', val: `${safeNum(selectedStock.floatMv, 0).toFixed(2)} 亿` },
+                  { label: '总市值', val: fmtPositiveOrDash(selectedStock.totalMv, 2, ' 亿') },
+                  { label: '流通市值', val: fmtPositiveOrDash(selectedStock.floatMv, 2, ' 亿') },
                 ].map((item) => (
                   <div key={item.label} className="min-h-[56px] rounded-xl border border-slate-100 bg-slate-50/70 p-2 text-center">
                     <div className="text-[8px] font-black uppercase tracking-wide text-slate-400">{item.label}</div>

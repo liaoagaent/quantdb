@@ -2,7 +2,9 @@ import ast
 import asyncio
 import hashlib
 import logging
+import ntpath
 import os
+import posixpath
 import sys
 import uuid
 import re
@@ -82,6 +84,10 @@ HOST_DATA_PATH = (os.getenv("HOST_DATA_PATH") or "").strip() or os.path.join(
 HOST_MODELS_PATH = (os.getenv("HOST_MODELS_PATH") or "").strip() or os.path.join(
     HOST_PROJECT_PATH, "models"
 )
+# Linux 容器也可能收到 Windows 盘符或 WSL 的 UNC 宿主机路径。
+HOST_BACKTEST_RESULTS_PATH = (
+    ntpath if ntpath.splitdrive(HOST_DATA_PATH)[0] else posixpath
+).join(HOST_DATA_PATH, "backtest_results")
 
 
 def _build_runner_environment(
@@ -118,12 +124,21 @@ def _build_runner_environment(
     env = {
         "PYTHONPATH": "/app",
         "PYTHONUNBUFFERED": "1",
+        "TZ": os.getenv("TZ") or "Asia/Shanghai",
         "USER_ID": user_id,
         "TENANT_ID": os.getenv("TENANT_ID", "default"),
         "QLIB_DATA_PATH": provider_uri,
         "QLIB_PRED_PATH": os.getenv("AI_IDE_PRED_PATH", default_pred),
+        "QLIB_BACKTEST_RESULT_DIR": (
+            os.getenv("QLIB_BACKTEST_RESULT_DIR") or "/data/backtest_results"
+        ),
+        "QUANTDB_READ_BACKEND": os.getenv("QUANTDB_READ_BACKEND", "parquet"),
+        "AI_IDE_BACKTEST_LEASED": "true",
         "AI_IDE_ALLOW_FEATURE_SIGNAL_FALLBACK": os.getenv(
-            "AI_IDE_ALLOW_FEATURE_SIGNAL_FALLBACK", "true"
+            "AI_IDE_ALLOW_FEATURE_SIGNAL_FALLBACK", "false"
+        ),
+        "AI_IDE_BACKTEST_VECTORIZED": os.getenv(
+            "AI_IDE_BACKTEST_VECTORIZED", "false"
         ),
     }
     meta_env_map = {
@@ -143,6 +158,7 @@ def _build_runner_environment(
     if env.get("AI_IDE_BACKTEST_PROVIDER_URI"):
         env["AI_IDE_BACKTEST_PROVIDER_URI"] = provider_uri
     passthrough_keys = [
+        "APP_EDITION",
         "APP_ENV",
         "DB_DRIVER",
         "DB_HOST",
@@ -162,11 +178,37 @@ def _build_runner_environment(
         "DASHSCOPE_API_KEY",
         "QWEN_API_KEY",
         "AI_STRATEGY_TOTAL_MV_PER_YI",
+        "MARGIN_STOCK_POOL_PATH",
+        "STRATEGY_TEMPLATES_DIR",
+        "QM_QUANTDB_DATA_DIR",
+        "QUANTDB_STATE_DIR",
+        "QM_REPORTS_DIR",
+        "QM_REPORT_ARCHIVE_DIR",
+        "QLIB_BACKTEST_KERNELS",
         "QLIB_ALLOW_FEATURE_SIGNAL_FALLBACK",
         "QLIB_BACKTEST_REQUIRE_PRED",
         "QLIB_SIGNAL_MIN_DATES",
         "QLIB_SIGNAL_MIN_INSTRUMENTS",
         "QLIB_SIGNAL_MAX_NAN_RATIO",
+        "PANDAS_BACKTEST_ENABLED",
+        "PANDAS_BACKTEST_AUTO_ROUTE",
+        "PANDAS_BACKTEST_VECTORIZED_ENABLED",
+        "PANDAS_MODEL_TOPK_PILOT_ENABLED",
+        "AI_IDE_BACKTEST_ENGINE",
+        "AI_IDE_BACKTEST_MODEL_PRED_FILE",
+        "AI_IDE_BACKTEST_DEAL_PRICE",
+        "AI_IDE_BACKTEST_SIGNAL_LAG_DAYS",
+        "AI_IDE_BACKTEST_START_DATE",
+        "AI_IDE_BACKTEST_END_DATE",
+        "AI_IDE_BACKTEST_INITIAL_CAPITAL",
+        "AI_IDE_BACKTEST_UNIVERSE",
+        "AI_IDE_BACKTEST_COMMISSION",
+        "AI_IDE_BACKTEST_MIN_COMMISSION",
+        "AI_IDE_BACKTEST_STAMP_DUTY",
+        "AI_IDE_BACKTEST_TRANSFER_FEE",
+        "AI_IDE_BACKTEST_MIN_TRANSFER_FEE",
+        "AI_IDE_BACKTEST_IMPACT_COST_COEFFICIENT",
+        "AI_IDE_BACKTEST_RISK_FREE_RATE",
     ]
     for key in passthrough_keys:
         value = os.getenv(key)
@@ -277,7 +319,25 @@ def _analyze_execution_entrypoint(code: str) -> dict[str, Any]:
 
         info["has_top_level_exec"] = True
 
-    # 更新 runnable 判断：模块型策略也视为可运行
+    # Pandas SDK 协议识别（与回测中心 / 模拟盘同源）
+    protocol_kind = None
+    has_pandas_entry = False
+    try:
+        from backend.shared.strategy_runtime.protocol import classify_strategy_protocol
+
+        inspection = classify_strategy_protocol(code)
+        protocol_kind = inspection.kind
+        has_pandas_entry = inspection.kind in {
+            "pandas_signal",
+            "pandas_event",
+            "sandbox_sdk",
+        }
+    except Exception:  # noqa: BLE001
+        pass
+    info["protocol"] = protocol_kind
+    info["has_pandas_entry"] = has_pandas_entry
+
+    # 更新 runnable 判断：Pandas SDK 与模块型策略均视为可运行
     info["runnable"] = bool(
         info["has_main_guard"]
         or info["has_top_level_exec"]
@@ -286,6 +346,7 @@ def _analyze_execution_entrypoint(code: str) -> dict[str, Any]:
         or info["has_strategy_config"]
         or info["has_get_strategy_config"]
         or info["has_get_strategy_instance"]
+        or has_pandas_entry
     )
     return info
 
@@ -766,10 +827,39 @@ def _run_module_backtest(module):
     min_transfer_fee = float(os.getenv("AI_IDE_BACKTEST_MIN_TRANSFER_FEE", "0.01"))
     impact_cost_coefficient = float(os.getenv("AI_IDE_BACKTEST_IMPACT_COST_COEFFICIENT", "0.0005"))
     signal_lag_days = int(os.getenv("AI_IDE_BACKTEST_SIGNAL_LAG_DAYS", "1"))
-    deal_price = os.getenv("AI_IDE_BACKTEST_DEAL_PRICE", "close")
+    # deal_price 解析优先级：策略代码显式声明 > 环境变量 > 默认 open（对齐回测中心与 T-1/T 口径）
+    _valid_deal_prices = {"open", "close"}
+    _code_deal_price = str(
+        config.get("deal_price")
+        or (kwargs.get("deal_price") if isinstance(kwargs, dict) else "")
+        or ""
+    ).strip().lower()
+    _env_deal_price = os.getenv("AI_IDE_BACKTEST_DEAL_PRICE", "").strip().lower()
+    if _code_deal_price in _valid_deal_prices:
+        deal_price = _code_deal_price
+        deal_price_source = "strategy_code"
+    elif _env_deal_price in _valid_deal_prices:
+        deal_price = _env_deal_price
+        deal_price_source = "env"
+    else:
+        deal_price = "open"
+        deal_price_source = "default"
     risk_free_rate = float(os.getenv("AI_IDE_BACKTEST_RISK_FREE_RATE", "0.02"))
+    allow_feature_signal_fallback = os.getenv(
+        "AI_IDE_ALLOW_FEATURE_SIGNAL_FALLBACK", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    use_vectorized = os.getenv(
+        "AI_IDE_BACKTEST_VECTORIZED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
 
-    print(f"[SYSTEM] 回测参数: {start_date} ~ {end_date}, capital={initial_capital}, universe={universe}")
+    print(
+        f"[SYSTEM] 回测参数: {start_date} ~ {end_date}, "
+        f"capital={initial_capital}, universe={universe}, "
+        f"deal_price={deal_price} (source={deal_price_source}), "
+        f"vectorized={use_vectorized}, "
+        f"feature_fallback={allow_feature_signal_fallback}, "
+        f"result_dir={os.getenv('QLIB_BACKTEST_RESULT_DIR') or '<default>'}"
+    )
     if model_id or strategy_id or run_id:
         print(
             "[SYSTEM] 回测上下文: "
@@ -810,17 +900,12 @@ def _run_module_backtest(module):
             signal_lag_days=signal_lag_days,
             deal_price=deal_price,
             risk_free_rate=risk_free_rate,
-            allow_feature_signal_fallback=os.getenv(
-                "AI_IDE_ALLOW_FEATURE_SIGNAL_FALLBACK", "true"
-            ).strip().lower() in {"1", "true", "yes", "on"},
+            allow_feature_signal_fallback=allow_feature_signal_fallback,
             qlib_provider_uri=QLIB_DATA_PATH,
             qlib_region=os.getenv("AI_IDE_BACKTEST_REGION"),
-            # AI-IDE 模块型策略默认走向量化极速引擎：step 逐日循环在
-            # universe=all 全市场 + 近 1 年区间下要 500s+，向量化引擎秒级完成。
-            # 策略是 standard_topk 型 TopK 打分选股，向量化引擎语义一致。
-            use_vectorized=os.getenv(
-                "AI_IDE_BACKTEST_VECTORIZED", "true"
-            ).strip().lower() in {"1", "true", "yes", "on"},
+            # 与回测中心 Qlib 口径对齐：默认走 step 逐日撮合模式，
+            # 仅在显式设置 AI_IDE_BACKTEST_VECTORIZED=true 时启用向量化引擎。
+            use_vectorized=use_vectorized,
         )
 
         print("[SYSTEM] 开始执行回测...")
@@ -858,9 +943,153 @@ def _run_module_backtest(module):
     return 0
 
 
+def _resolve_model_pred_file(tenant_id, user_id, model_id):
+    explicit = os.getenv("AI_IDE_BACKTEST_MODEL_PRED_FILE", "").strip()
+    if explicit and os.path.isfile(explicit):
+        return explicit
+    if not model_id:
+        return None
+    candidates = [
+        os.path.join("/app/models/users", tenant_id, user_id, model_id),
+        os.path.join("/data/models/users", tenant_id, user_id, model_id),
+    ]
+    for base in candidates:
+        for fname in ("pred.parquet", "pred.pkl"):
+            path = os.path.join(base, fname)
+            if os.path.isfile(path):
+                return path
+    return None
+
+
+def _run_pandas_backtest(source, dispatch):
+    """优先使用统一 Pandas 引擎执行（与回测中心 / 模拟盘共享 MatchConfig 口径）。"""
+    import asyncio
+
+    from backend.services.engine.qlib_app.schemas.backtest import QlibBacktestRequest
+    from backend.services.engine.qlib_app.services.pandas_backtest_service import (
+        PandasBacktestService,
+    )
+
+    user_id = _require_ai_ide_user_id()
+    tenant_id = os.getenv("TENANT_ID", "default").strip() or "default"
+    model_id = os.getenv("AI_IDE_BACKTEST_MODEL_ID", "").strip() or None
+    strategy_id = os.getenv("AI_IDE_BACKTEST_STRATEGY_ID", "").strip() or None
+
+    req_kwargs = {
+        "strategy_type": "CustomStrategy",
+        "strategy_content": source,
+        "engine": "pandas",
+        "user_id": user_id,
+        "tenant_id": tenant_id,
+        "model_id": model_id,
+        "strategy_id": strategy_id,
+    }
+    # 仅透传显式设置的环境变量，未设置字段交由 apply_pandas_request_defaults
+    # 自动补齐 MatchConfig 默认口径（close / 0.0003 / 5bps / 100万）及源码日期。
+    env_str_map = {
+        "start_date": "AI_IDE_BACKTEST_START_DATE",
+        "end_date": "AI_IDE_BACKTEST_END_DATE",
+        "universe": "AI_IDE_BACKTEST_UNIVERSE",
+        "benchmark": "AI_IDE_BACKTEST_BENCHMARK",
+        "deal_price": "AI_IDE_BACKTEST_DEAL_PRICE",
+    }
+    for field_name, env_name in env_str_map.items():
+        val = os.getenv(env_name, "").strip()
+        if val:
+            req_kwargs[field_name] = val
+    env_float_map = {
+        "initial_capital": "AI_IDE_BACKTEST_INITIAL_CAPITAL",
+        "commission": "AI_IDE_BACKTEST_COMMISSION",
+        "min_commission": "AI_IDE_BACKTEST_MIN_COMMISSION",
+        "stamp_duty": "AI_IDE_BACKTEST_STAMP_DUTY",
+        "transfer_fee": "AI_IDE_BACKTEST_TRANSFER_FEE",
+        "min_transfer_fee": "AI_IDE_BACKTEST_MIN_TRANSFER_FEE",
+        "impact_cost_coefficient": "AI_IDE_BACKTEST_IMPACT_COST_COEFFICIENT",
+        "risk_free_rate": "AI_IDE_BACKTEST_RISK_FREE_RATE",
+    }
+    for field_name, env_name in env_float_map.items():
+        val = os.getenv(env_name, "").strip()
+        if val:
+            req_kwargs[field_name] = float(val)
+    lag_raw = os.getenv("AI_IDE_BACKTEST_SIGNAL_LAG_DAYS", "").strip()
+    if lag_raw:
+        req_kwargs["signal_lag_days"] = int(lag_raw)
+    vec_raw = os.getenv("AI_IDE_BACKTEST_VECTORIZED", "").strip().lower()
+    if vec_raw in {"1", "true", "yes", "on"}:
+        req_kwargs["use_vectorized"] = True
+    elif vec_raw in {"0", "false", "no", "off"}:
+        req_kwargs["use_vectorized"] = False
+
+    request = QlibBacktestRequest(**req_kwargs)
+    if request.uses_event_predictions():
+        pred_file = _resolve_model_pred_file(tenant_id, user_id, model_id)
+        if not pred_file:
+            print(
+                f"[ERROR] Pandas 事件策略关联模型 {model_id}，但未找到 mounted pred.parquet/pred.pkl"
+            )
+            return 2
+        request._trusted_model_prediction_file = pred_file
+        print(f"[SYSTEM] 已挂载模型预测文件: {pred_file}")
+
+    print(
+        f"[SYSTEM] 优先使用 Pandas 统一引擎执行: protocol={dispatch.protocol}, "
+        f"model_id={model_id or '<none>'}"
+    )
+    try:
+        result = asyncio.run(PandasBacktestService(offline=True).run_backtest(request))
+    except Exception as e:
+        print(f"\n[ERROR] Pandas 回测执行失败: {e}")
+        traceback.print_exc()
+        return 2
+
+    if getattr(result, "status", "") != "completed":
+        print(f"\n[ERROR] 回测未完成: status={getattr(result, 'status', '<unknown>')}")
+        if getattr(result, "error_message", None):
+            print(f"[ERROR] {result.error_message}")
+        return 2
+
+    print(
+        f"[SYSTEM] Pandas 回测口径: engine=pandas, price_basis=unadjusted, "
+        f"deal_price={getattr(result, 'deal_price', None)}, "
+        f"signal_lag_days={getattr(result, 'signal_lag_days', None)}"
+    )
+    print(f"\n{'='*60}")
+    print(f"[RESULT] 回测完成 (耗时: {float(getattr(result, 'execution_time', 0.0) or 0.0):.2f}s)")
+    print(f"{'='*60}")
+    print(f"[RESULT] annual_return: {float(getattr(result, 'annual_return', 0.0) or 0.0):.4f}")
+    print(f"[RESULT] sharpe_ratio: {float(getattr(result, 'sharpe_ratio', 0.0) or 0.0):.4f}")
+    print(f"[RESULT] max_drawdown: {float(getattr(result, 'max_drawdown', 0.0) or 0.0):.4f}")
+    if getattr(result, "total_return", None) is not None:
+        print(f"[RESULT] total_return: {float(result.total_return or 0.0):.4f}")
+    if getattr(result, "win_rate", None) is not None:
+        print(f"[RESULT] win_rate: {float(result.win_rate or 0.0):.4f}")
+    if getattr(result, "total_trades", None) is not None:
+        print(f"[RESULT] total_trades: {int(result.total_trades or 0)}")
+    print("\n[RESULT] 回测成功")
+    return 0
+
+
 def main():
     source = pathlib.Path(STRATEGY_PATH).read_text(encoding="utf-8")
     info = _analyze(source)
+
+    # 优先走 Pandas 统一引擎（pandas_signal / pandas_event / sandbox_sdk）
+    requested_engine = os.getenv("AI_IDE_BACKTEST_ENGINE", "auto").strip().lower() or "auto"
+    try:
+        from backend.shared.strategy_runtime.dispatch import (
+            StrategyDispatchError,
+            resolve_strategy_dispatch,
+        )
+
+        dispatch = resolve_strategy_dispatch(source, requested_engine=requested_engine)
+    except StrategyDispatchError as exc:
+        print(f"[WARNING] 策略引擎分流跳过: {exc}")
+        dispatch = None
+    except Exception:  # noqa: BLE001
+        dispatch = None
+
+    if dispatch is not None and dispatch.engine == "pandas":
+        return _run_pandas_backtest(source, dispatch)
 
     has_module = bool(
         info.get("has_strategy_config")
@@ -901,9 +1130,9 @@ def main():
     # 无法执行
     print("[ERROR] 当前策略文件没有可识别的执行入口。")
     print("[ERROR] 支持以下模式:")
-    print("  1. if __name__ == '__main__': 或顶层可执行代码")
-    print("  2. main() 或 run() 函数")
-    print("  3. get_strategy_config() 或 STRATEGY_CONFIG (模块型策略)")
+    print("  1. Pandas SDK 策略: generate(ctx, data) 或 setup(ctx) + on_bar/on_universe")
+    print("  2. get_strategy_config() 或 STRATEGY_CONFIG (Qlib 模块型策略)")
+    print("  3. if __name__ == '__main__': 或 main() / run() 脚本入口")
     return 2
 
 
@@ -994,6 +1223,11 @@ async def start_execution(request: Request, item: StartRequest):
             "status": "running",
             "queue": asyncio.Queue(),
             "user_id": user_id,
+            "tenant_id": str(
+                (getattr(request.state, "user", None) or {}).get("tenant_id")
+                or os.getenv("TENANT_ID", "default")
+            ).strip()
+            or "default",
             "file": file_path,
             "runner": runner_path,
             "image": runner_image,
@@ -1107,6 +1341,12 @@ async def stop_execution(request: Request, job_id: str):
     if job_info["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="Forbidden")
 
+    cancel_event = job_info.get("cancel_event")
+    if cancel_event is not None:
+        cancel_event.set()
+        await job_info["queue"].put("[ERROR] Process terminated by user")
+        return {"status": "stopped"}
+
     container = job_info.get("container")
     if container:
         try:
@@ -1163,9 +1403,132 @@ async def run_process(job_id: str, file_path: str):
     job_info = jobs[job_id]
     queue = job_info["queue"]
     user_id = job_info["user_id"]
+    tenant_id = job_info.get("tenant_id") or os.getenv("TENANT_ID", "default")
     runner_path = job_info.get("runner")
     image_ref = _normalize_image_ref(job_info.get("image"))
-    request_meta = job_info.get("request_meta")
+    request_meta = job_info.get("request_meta") or {}
+
+    # 参考企业版实现：Pandas 策略统一复用回测中心 PandasBacktestService -> container_runner，
+    # 共享单一沙箱生命周期、PG/本地结果落盘与模型预测分透传（OSS 版免配额/免租约）。
+    try:
+        from pathlib import Path
+        import threading
+
+        from backend.shared.strategy_runtime.dispatch import (
+            StrategyDispatchError,
+            resolve_strategy_dispatch,
+        )
+
+        strategy_code = Path(file_path).read_text(encoding="utf-8")
+        requested_engine = (
+            os.getenv("AI_IDE_BACKTEST_ENGINE", "auto").strip().lower() or "auto"
+        )
+        try:
+            dispatch = resolve_strategy_dispatch(
+                strategy_code, requested_engine=requested_engine
+            )
+        except StrategyDispatchError as exc:
+            logger.info("AI-IDE strategy dispatch skipped: %s", exc)
+            dispatch = None
+
+        if dispatch is not None and dispatch.engine == "pandas":
+            from backend.services.engine.qlib_app.schemas.backtest import (
+                QlibBacktestRequest,
+            )
+            from backend.services.engine.qlib_app.services.pandas_backtest_service import (
+                PandasBacktestService,
+            )
+
+            cancel_event = threading.Event()
+            job_info["cancel_event"] = cancel_event
+            await queue.put(
+                f"[SYSTEM] 检测到 Pandas 协议 ({dispatch.protocol})，"
+                "复用回测中心统一沙箱执行（免配额模式，结果将同步写入回测历史）"
+            )
+            req_kwargs: dict[str, Any] = {
+                "strategy_type": "CustomStrategy",
+                "strategy_content": strategy_code,
+                "engine": "pandas",
+                "user_id": user_id,
+                "tenant_id": tenant_id,
+                "model_id": request_meta.get("model_id") or None,
+                "strategy_id": request_meta.get("strategy_id") or None,
+            }
+            if request_meta.get("benchmark"):
+                req_kwargs["benchmark"] = request_meta["benchmark"]
+            vec_env = os.getenv("AI_IDE_BACKTEST_VECTORIZED", "").strip().lower()
+            if vec_env in {"1", "true", "yes", "on"}:
+                req_kwargs["use_vectorized"] = True
+            elif vec_env in {"0", "false", "no", "off"}:
+                req_kwargs["use_vectorized"] = False
+            bt_req = QlibBacktestRequest(**req_kwargs)
+            bt_result = await PandasBacktestService(offline=False).run_backtest(
+                bt_req,
+                require_lease=False,
+                execution_task_id=job_id,
+                cancel_event=cancel_event,
+            )
+            if cancel_event.is_set():
+                job_info["status"] = "stopped"
+                await queue.put("[ERROR] Process terminated by user")
+            elif bt_result.status == "completed":
+                job_info["status"] = "completed"
+                sig_meta = (bt_result.config or {}).get("signal_meta")
+                if isinstance(sig_meta, dict):
+                    await queue.put(
+                        "[SYSTEM] 信号来源: "
+                        f"{sig_meta.get('source')} | "
+                        f"date_count={sig_meta.get('date_count')} | "
+                        f"rows={sig_meta.get('rows_in_range')} | "
+                        f"pit_verified={sig_meta.get('pit_verified')}"
+                    )
+                await queue.put(
+                    f"[SYSTEM] 回测已归档: backtest_id={bt_result.backtest_id}"
+                )
+                await queue.put(
+                    f"[RESULT] 回测完成 (耗时: {float(bt_result.execution_time or 0.0):.2f}s)"
+                )
+                await queue.put(
+                    f"[RESULT] annual_return: {float(bt_result.annual_return or 0.0):.4f}"
+                )
+                await queue.put(
+                    f"[RESULT] sharpe_ratio: {float(bt_result.sharpe_ratio or 0.0):.4f}"
+                )
+                await queue.put(
+                    f"[RESULT] max_drawdown: {float(bt_result.max_drawdown or 0.0):.4f}"
+                )
+                if bt_result.total_return is not None:
+                    await queue.put(
+                        f"[RESULT] total_return: {float(bt_result.total_return or 0.0):.4f}"
+                    )
+                if bt_result.win_rate is not None:
+                    await queue.put(
+                        f"[RESULT] win_rate: {float(bt_result.win_rate or 0.0):.4f}"
+                    )
+                if bt_result.total_trades is not None:
+                    await queue.put(
+                        f"[RESULT] total_trades: {int(bt_result.total_trades or 0)}"
+                    )
+                await queue.put("[RESULT] 回测成功")
+            else:
+                job_info["status"] = "failed"
+                await queue.put(f"[ERROR] 回测未完成: status={bt_result.status}")
+                if bt_result.error_message:
+                    await queue.put(f"[ERROR] {bt_result.error_message}")
+                await queue.put("[ERROR] 进程异常退出 (ExitCode: 2)")
+            await queue.put("[EOF]")
+            await _cleanup_job_artifacts(job_info)
+            job_info.pop("runner", None)
+            job_info.pop("cancel_event", None)
+            return
+    except Exception as exc:
+        logger.error("Pandas unified sandbox execution failed: %s", exc, exc_info=True)
+        await queue.put(f"[ERROR] Pandas 统一沙箱执行失败: {exc}")
+        await queue.put("[EOF]")
+        await _cleanup_job_artifacts(job_info)
+        job_info.pop("runner", None)
+        job_info.pop("cancel_event", None)
+        return
 
     try:
         client = docker.from_env()
@@ -1217,12 +1580,26 @@ async def run_process(job_id: str, file_path: str):
                 "bind": "/app/models",
                 "mode": "ro",
             },
-            # 挂载数据根目录，兼容用户模型或本地存储落在 /data 下的场景
+            # 挂载数据根目录，兼容用户模型或本地存储落在 /data 下的场景（只读）
             HOST_DATA_PATH: {
                 "bind": "/data",
                 "mode": "ro",
             },
+            # 单独挂载回测结果目录为可写，与回测中心共用同一持久化目录
+            HOST_BACKTEST_RESULTS_PATH: {
+                "bind": "/data/backtest_results",
+                "mode": "rw",
+            },
         }
+        # 补齐与 celery-worker 一致的只读资源目录挂载（按当前容器实际存在目录挂载）
+        for rel_dir in ("user_pools_local", "strategy_templates", "config"):
+            container_dir = os.path.join("/app", rel_dir)
+            if os.path.isdir(container_dir):
+                volumes[os.path.join(HOST_PROJECT_PATH, rel_dir)] = {
+                    "bind": container_dir,
+                    "mode": "ro",
+                }
+        os.makedirs("/data/backtest_results", exist_ok=True)
 
         container_name = f"qm-ide-run-{job_id}"
 

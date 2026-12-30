@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CandlestickChart, Search, Layers, Building2, Database, TrendingUp, TrendingDown, Info } from 'lucide-react';
 import { message, Select } from 'antd';
 import { PAGE_LAYOUT } from '../../../config/pageLayout';
+import { PageHeader } from '../../../components/layout/PageHeader';
 import { StockListItem, StockProfile, KlineBar } from '../types';
 import { stockTerminalService, type KlineAdjust } from '../services/stockTerminalService';
 import { modelTrainingService } from '../../../services/modelTrainingService';
@@ -14,6 +15,12 @@ import { FinancialsTab, ValuationTab, ChipFlowTab, MarginTab, SentimentTab, Hold
 import { NewsTab } from '../components/tabs/NewsTab';
 import { L2FeatureCard } from '../components/L2FeatureCard';
 import { normalizeSymbol } from '../../../utils/portfolioUtils';
+import {
+  useRealtimeSnapshots,
+  REALTIME_POLL_INTERVAL_MS,
+  normalizeTradeDate,
+  canAppendRealtimeBar,
+} from '../../../services/realtimeSnapshotService';
 
 type DetailTab = 'overview' | 'financials' | 'valuation' | 'chipflow' | 'margin' | 'sentiment' | 'holders' | 'news' | 'l2';
 
@@ -72,7 +79,7 @@ function weekKey(date: string): string {
 export default function StockTerminalPage() {
   const [selected, setSelected] = useState<StockListItem | null>(null);
   const [profile, setProfile] = useState<StockProfile | null>(null);
-  const [bars, setBars] = useState<KlineBar[]>([]);
+  const [rawDailyBars, setRawDailyBars] = useState<KlineBar[]>([]);
   const [barsLoading, setBarsLoading] = useState(false);
   const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [adjust, setAdjust] = useState<KlineAdjust>('qfq');
@@ -80,6 +87,7 @@ export default function StockTerminalPage() {
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
   const [watchlist, setWatchlist] = useState<Set<string>>(new Set());
   const [scorePoints, setScorePoints] = useState<ScorePoint[]>([]);
+  const [scoreLoading, setScoreLoading] = useState(false);
   // 多模型切换：当前选中模型（undefined=默认模型）+ 下拉模型列表
   const [modelId, setModelId] = useState<string | undefined>(undefined);
   const [scoreModels, setScoreModels] = useState<Array<{ model_id: string; display_name?: string }>>([]);
@@ -93,9 +101,13 @@ export default function StockTerminalPage() {
       setScorePoints([]);
       setScoreLast(null);
       setScoreModels([]);
+      setScoreLoading(false);
       return;
     }
     let cancelled = false;
+    setScoreLoading(true);
+    setScorePoints([]);
+    setScoreLast(null);
     const code = normalizeSymbol(selected.symbol);
     modelTrainingService
       .getStockInferenceHistory(code, 750, modelId || undefined)
@@ -124,6 +136,9 @@ export default function StockTerminalPage() {
           setScorePoints([]);
           setScoreLast(null);
         }
+      })
+      .finally(() => {
+        if (!cancelled) setScoreLoading(false);
       });
     return () => {
       cancelled = true;
@@ -188,11 +203,11 @@ export default function StockTerminalPage() {
     };
   }, [selected, signalDate]);
 
-  // K线随选中+周期+复权方式联动；取数回 2 年（≈500 根）不硬截断——首屏由 dataZoom
+  // K线随选中+复权方式联动；取数回 2 年（≈500 根）不硬截断——首屏由 dataZoom
   // 聚焦最近 200 根，滑条可向左拖回看更早日期；周/月由日K重采样。
   useEffect(() => {
     if (!selected) {
-      setBars([]);
+      setRawDailyBars([]);
       return;
     }
     let cancelled = false;
@@ -205,15 +220,11 @@ export default function StockTerminalPage() {
       .getDailyKline(normalizeSymbol(selected.symbol), 500, adjust, iso(startD), iso(endD))
       .then((items) => {
         if (cancelled) return;
-        if (period !== 'daily' && items.length) {
-          setBars(resampleBars(items, period));
-        } else {
-          setBars(items);
-        }
+        setRawDailyBars(items);
       })
       .catch(() => {
         if (!cancelled) {
-          setBars([]);
+          setRawDailyBars([]);
           message.error('K线加载失败');
         }
       })
@@ -223,9 +234,100 @@ export default function StockTerminalPage() {
     return () => {
       cancelled = true;
     };
-  }, [selected, period, adjust]);
+  }, [selected, adjust]);
 
-  const up = (profile?.pct_change ?? selected?.pct_change ?? 0) >= 0;
+  // 远端行情 Redis（quantmindai.cn db3）30 秒轮询：仅在 QuantDB 尚未入库当日时补充动态K线与现价/涨跌幅
+  const selectedSymbols = useMemo(
+    () => (selected ? [normalizeSymbol(selected.symbol)] : []),
+    [selected],
+  );
+  const { snapshots: liveSnapshots } = useRealtimeSnapshots(selectedSymbols, {
+    enabled: Boolean(selected),
+    intervalMs: REALTIME_POLL_INTERVAL_MS,
+  });
+  const liveSnap = selected ? liveSnapshots[normalizeSymbol(selected.symbol)] ?? null : null;
+
+  const lastQuantDbDate = rawDailyBars.length ? normalizeTradeDate(rawDailyBars[rawDailyBars.length - 1].date) : '';
+  const profileTradeDateNorm = normalizeTradeDate(profile?.trade_date);
+  const quantDbLatestDate = [lastQuantDbDate, profileTradeDateNorm]
+    .filter(Boolean)
+    .sort()
+    .pop() ?? '';
+  const liveSnapDateNorm = normalizeTradeDate(liveSnap?.trade_date);
+  const hasNewerLiveSnap = Boolean(
+    liveSnap && liveSnapDateNorm && (!quantDbLatestDate || liveSnapDateNorm > quantDbLatestDate),
+  );
+  // 未点选历史日且 QuantDB 尚未覆盖快照交易日时，页头/右侧价格与概况卡优先显示实时行情；QuantDB 入库后自动回落 QuantDB
+  const useLiveQuote = !signalDate && hasNewerLiveSnap;
+
+  const displayProfile = useMemo<StockProfile | null>(() => {
+    if (!profile) return null;
+    if (!useLiveQuote || !liveSnap) return profile;
+    const priceRatio =
+      profile.close && profile.close > 0 ? liveSnap.price / profile.close : null;
+    const liveTotalMv =
+      profile.total_share && profile.total_share > 0
+        ? (liveSnap.price * profile.total_share) / 1e8
+        : profile.total_mv != null && priceRatio != null
+          ? profile.total_mv * priceRatio
+          : profile.total_mv;
+    const liveFloatMv =
+      profile.float_mv != null && priceRatio != null
+        ? profile.float_mv * priceRatio
+        : profile.float_mv;
+    return {
+      ...profile,
+      close: liveSnap.price,
+      pct_change: liveSnap.change_pct,
+      trade_date: liveSnap.trade_date,
+      total_mv: liveTotalMv,
+      float_mv: liveFloatMv,
+    };
+  }, [profile, useLiveQuote, liveSnap]);
+
+  const lastDailyBar = rawDailyBars.length ? rawDailyBars[rawDailyBars.length - 1] : null;
+  const canAppendLiveBar = useMemo(
+    () =>
+      canAppendRealtimeBar({
+        lastBar: lastDailyBar,
+        snapshot: liveSnap,
+        adjust,
+      }),
+    [lastDailyBar, liveSnap, adjust],
+  );
+
+  const bars = useMemo(() => {
+    const merged = canAppendLiveBar && liveSnap
+      ? [
+          ...rawDailyBars,
+          {
+            date: liveSnapDateNorm,
+            open: liveSnap.open,
+            high: liveSnap.high,
+            low: liveSnap.low,
+            close: liveSnap.price,
+            // 上游 Redis Volume 单位为手，QuantDB 日K成交量单位为股，A 股乘 100 对齐副图量能高度
+            volume: liveSnap.volume > 0 ? liveSnap.volume * 100 : 0,
+            amount: liveSnap.amount,
+          },
+        ]
+      : rawDailyBars;
+    if (period !== 'daily' && merged.length) {
+      return resampleBars(merged, period);
+    }
+    return merged;
+  }, [rawDailyBars, canAppendLiveBar, liveSnap, liveSnapDateNorm, period]);
+
+  const displayClose = useLiveQuote && liveSnap
+    ? liveSnap.price
+    : (profile?.close ?? selected?.close ?? null);
+  const displayPctChange = useLiveQuote && liveSnap
+    ? liveSnap.change_pct
+    : (profile?.pct_change ?? selected?.pct_change ?? null);
+  const displayTradeDate = useLiveQuote && liveSnap
+    ? liveSnap.trade_date
+    : (profile?.trade_date ?? '');
+  const up = (displayPctChange ?? 0) >= 0;
 
   // 首屏缩放窗口：默认聚焦最近 200 根；根数不足 200 时全显（周/月重采样后根数少）
   const zoomStart = bars.length > 200 ? Number((100 - (200 / bars.length) * 100).toFixed(1)) : 0;
@@ -234,43 +336,48 @@ export default function StockTerminalPage() {
     /* 统一标准全屏卡片布局（PAGE_LAYOUT 标准外框） */
     <div className={PAGE_LAYOUT.outerClass}>
       <div className={PAGE_LAYOUT.frameClass}>
-        {/* 顶栏：标题 + 居中搜索框（1fr auto 1fr 网格保证搜索框视口严格居中，不随右侧内容宽度偏移）+ 价格/模型 */}
-        <header className={PAGE_LAYOUT.headerClass} style={{ height: `${PAGE_LAYOUT.headerHeight}px`, display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center' }}>
-          <div className="flex items-center gap-3 min-w-0 justify-self-start">
-            <div className="w-10 h-10 bg-indigo-50 border border-indigo-100 rounded-2xl flex items-center justify-center shrink-0">
-              <CandlestickChart className="w-5 h-5 text-indigo-600" />
+        {/* 顶栏：纯文字眉题 + 标题 + 居中搜索框 + 右侧价格/模型 */}
+        <PageHeader
+          eyebrow="STOCK TERMINAL"
+          market="CN"
+          title="个股终端"
+          center={
+            <div className="w-[min(560px,42vw)] min-w-0">
+              <StockSearchBar onSelect={handleSelect} watchlistSymbols={watchlist} />
             </div>
-            <div className="flex items-center min-w-0">
-              <h1 className="text-lg font-bold text-slate-800 tracking-tight whitespace-nowrap">个股终端</h1>
-            </div>
-          </div>
-          <div className="justify-self-center min-w-0 w-full max-w-[560px]">
-            <StockSearchBar onSelect={handleSelect} watchlistSymbols={watchlist} />
-          </div>
-          {selected && (
-            <div className="hidden md:flex items-center gap-2 text-[11px] text-slate-500 justify-self-end">
-              <span className="font-mono font-bold text-slate-700">{selected.symbol}</span>
-              <span className="text-slate-300">·</span>
-              <span className={`font-mono font-bold ${up ? 'text-red-600' : 'text-emerald-600'}`}>
-                {profile?.close?.toFixed(3) ?? selected.close?.toFixed(3) ?? '--'}
-              </span>
-              <span className="text-slate-300">·</span>
-              <Select
-                size="small"
-                style={{ width: 130 }}
-                placeholder="默认模型"
-                value={modelId ?? undefined}
-                onChange={(v) => setModelId(v === 'default' ? undefined : (v as string | undefined))}
-                popupMatchSelectWidth={false}
-                allowClear
-                options={[
-                  { value: 'default', label: '默认模型' },
-                  ...scoreModels.map((m) => ({ value: m.model_id, label: m.display_name || m.model_id })),
-                ]}
-              />
-            </div>
-          )}
-        </header>
+          }
+          right={
+            selected ? (
+              <div className="hidden md:flex items-center gap-2 text-[11px] text-slate-500">
+                <span className="font-mono font-bold text-slate-700">{selected.symbol}</span>
+                <span className="text-slate-300">·</span>
+                <span className={`font-mono font-bold ${up ? 'text-red-600' : 'text-emerald-600'}`}>
+                  {displayClose != null ? displayClose.toFixed(3) : '--'}
+                  {displayPctChange != null ? ` ${up ? '+' : ''}${displayPctChange.toFixed(2)}%` : ''}
+                </span>
+                {useLiveQuote && (
+                  <span className="rounded-md border border-indigo-100 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600">
+                    实时
+                  </span>
+                )}
+                <span className="text-slate-300">·</span>
+                <Select
+                  size="small"
+                  style={{ width: 130 }}
+                  placeholder="默认模型"
+                  value={modelId ?? undefined}
+                  onChange={(v) => setModelId(v === 'default' ? undefined : (v as string | undefined))}
+                  popupMatchSelectWidth={false}
+                  allowClear
+                  options={[
+                    { value: 'default', label: '默认模型' },
+                    ...scoreModels.map((m) => ({ value: m.model_id, label: m.display_name || m.model_id })),
+                  ]}
+                />
+              </div>
+            ) : null
+          }
+        />
         {selected && (
           <div className="mx-0 px-4 py-2 bg-indigo-50/50 border-b border-slate-200/70 flex items-center gap-2.5">
             <div className="w-6 h-6 rounded-lg bg-indigo-100/80 flex items-center justify-center shrink-0">
@@ -310,9 +417,16 @@ export default function StockTerminalPage() {
                     <span className="text-xs font-black text-slate-700 truncate">
                       {selected.name} <span className="font-mono text-[11px] text-slate-400">{selected.symbol}</span>
                     </span>
-                    {profile && (
-                      <span className={`text-[11px] font-mono font-bold ${up ? 'text-red-600' : 'text-emerald-600'}`}>
-                        {profile.close?.toFixed(3) ?? '--'} {up ? '+' : ''}{(profile.pct_change ?? 0).toFixed(3)}%
+                    {(profile || useLiveQuote) && (
+                      <span className="flex items-center gap-1.5">
+                        <span className={`text-[11px] font-mono font-bold ${up ? 'text-red-600' : 'text-emerald-600'}`}>
+                          {displayClose != null ? displayClose.toFixed(3) : '--'} {up ? '+' : ''}{(displayPctChange ?? 0).toFixed(2)}%
+                        </span>
+                        {useLiveQuote && (
+                          <span className="rounded-md border border-indigo-100 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600">
+                            实时
+                          </span>
+                        )}
                       </span>
                     )}
                     {scoreShown && (
@@ -330,6 +444,14 @@ export default function StockTerminalPage() {
                     {signalDate && (
                       <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 text-indigo-600 font-bold">
                         历史 {signalDate}
+                      </span>
+                    )}
+                    {useLiveQuote && !canAppendLiveBar && lastQuantDbDate && (
+                      <span
+                        className="shrink-0 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 font-bold"
+                        title={`本地日线仅覆盖至 ${lastQuantDbDate}，与实时快照（${liveSnapDateNorm}）不同步或口径不一致，K线图不再拼接`}
+                      >
+                        K线滞后至 {lastQuantDbDate}
                       </span>
                     )}
                   </div>
@@ -368,6 +490,7 @@ export default function StockTerminalPage() {
                         period={period}
                         scorePoints={scoreSubplotPoints}
                         showScoreSubplot={true}
+                        scoreLoading={scoreLoading}
                         zoomStart={zoomStart}
                         zoomEnd={100}
                         selectedDate={signalDate}
@@ -399,9 +522,14 @@ export default function StockTerminalPage() {
                       </div>
                       <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px]">
                         <span className={`font-mono font-bold ${up ? 'text-red-600' : 'text-emerald-600'}`}>
-                          {profile?.close?.toFixed(3) ?? selected.close?.toFixed(3) ?? '--'} {up ? '+' : ''}
-                          {(profile?.pct_change ?? selected.pct_change ?? 0).toFixed(3)}%
+                          {displayClose != null ? displayClose.toFixed(3) : '--'} {up ? '+' : ''}
+                          {(displayPctChange ?? 0).toFixed(2)}%
                         </span>
+                        {useLiveQuote && (
+                          <span className="rounded-md border border-indigo-100 bg-indigo-50 px-1 py-0.2 text-[10px] font-bold text-indigo-600">
+                            实时
+                          </span>
+                        )}
                         <span className="text-slate-300">·</span>
                         <span className="text-slate-500">{profile?.board ?? selected.board ?? '--'}</span>
                         {profile?.industry && (
@@ -412,10 +540,10 @@ export default function StockTerminalPage() {
                         )}
                       </div>
                     </div>
-                    {profile && (
+                    {(displayTradeDate || profile?.trade_date) && (
                       <span className="shrink-0 flex items-center gap-1 text-[10px] text-slate-400 bg-white border border-slate-200 rounded-full px-2 py-1">
                         <Layers className="w-3 h-3" />
-                        {profile.trade_date}
+                        {displayTradeDate || profile?.trade_date}
                       </span>
                     )}
                   </div>
@@ -467,7 +595,9 @@ export default function StockTerminalPage() {
                 </div>
                 <div className="flex-1 min-h-0 overflow-y-auto p-3 pb-16 bg-[#f6f8fa] custom-scrollbar">
                   <div className={detailTab === 'overview' ? '[&>div]:!grid-cols-1 [&>div]:!gap-3' : ''}>
-                    {detailTab === 'overview' && <OverviewTab profile={profile} />}
+                    {detailTab === 'overview' && (
+                      <OverviewTab profile={displayProfile} liveSnapshot={useLiveQuote ? liveSnap : null} />
+                    )}
                     {detailTab === 'financials' && <FinancialsTab symbol={selected.symbol} asof={signalDate} />}
                     {detailTab === 'valuation' && <ValuationTab symbol={selected.symbol} asof={signalDate} />}
                     {detailTab === 'chipflow' && <ChipFlowTab symbol={selected.symbol} asof={signalDate} />}

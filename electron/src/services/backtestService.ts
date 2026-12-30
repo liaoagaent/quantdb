@@ -33,7 +33,25 @@ export interface BacktestConfig {
   initial_capital: number;
   commission: number;
   user_id: string;
-  engine?: 'qlib';
+  engine?: 'auto' | 'qlib' | 'pandas';
+  quantdb_topk?: {
+    symbols?: string[];
+    universe?: string;
+    model_id?: string;
+    factor?: string;
+    prediction_source?: 'pit' | 'offline';
+    expected_signal_digest?: string;
+    require_full_coverage?: boolean;
+  };
+  expected_data_digest?: string;
+  template_params?: Record<string, any>;
+  min_commission?: number;
+  stamp_duty?: number;
+  transfer_fee?: number;
+  min_transfer_fee?: number;
+  transfer_fee_all_markets?: boolean;
+  impact_cost_coefficient?: number;
+  execution_slippage_bps?: number;
   qlib_provider_uri?: string;
   qlib_region?: string;
   strategy_type?: string;
@@ -784,7 +802,7 @@ class BacktestService {
       end_date: config.end_date,
       initial_capital: config.initial_capital,
       benchmark: config.benchmark_symbol || '000300.SH',
-      universe: this.buildUniverse(config.symbol),
+      universe: config.quantdb_topk ? 'all' : this.buildUniverse(config.symbol),
       // 基础费率，后端会据此计算详细费用
       commission: config.commission ?? 0.00025,
       user_id: this.normalizeUserId(config.user_id),
@@ -800,6 +818,32 @@ class BacktestService {
       qlib_provider_uri: config.qlib_provider_uri,
       qlib_region: config.qlib_region,
     };
+
+    if (config.engine) {
+      payload.engine = config.engine;
+    }
+    if (config.quantdb_topk) {
+      payload.quantdb_topk = config.quantdb_topk;
+    }
+    if (config.expected_data_digest?.trim()) {
+      payload.expected_data_digest = config.expected_data_digest.trim();
+    }
+    if (config.template_params && typeof config.template_params === 'object') {
+      payload.template_params = config.template_params;
+    }
+    for (const key of [
+      'min_commission',
+      'stamp_duty',
+      'transfer_fee',
+      'min_transfer_fee',
+      'transfer_fee_all_markets',
+      'impact_cost_coefficient',
+      'execution_slippage_bps',
+    ] as const) {
+      if (config[key] !== undefined) {
+        payload[key] = config[key];
+      }
+    }
 
     if (config.model_id?.trim()) {
       payload.model_id = config.model_id;

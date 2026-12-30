@@ -19,11 +19,17 @@ import type { KlineBar } from '../../stock-terminal/types';
 import { stockTerminalService } from '../../stock-terminal/services/stockTerminalService';
 import { modelTrainingService } from '../../../services/modelTrainingService';
 import { normalizeSymbol } from '../../../utils/portfolioUtils';
+import {
+  useRealtimeSnapshots,
+  REALTIME_POLL_INTERVAL_MS,
+  normalizeTradeDate,
+  canAppendRealtimeBar,
+} from '../../../services/realtimeSnapshotService';
 
 /** 与个股终端一致：主图开 MA、副图只留成交量 */
 const KLINE_CONFIG: IndicatorConfig = { ma: true, subplots: ['vol'] };
 const KLINE_BARS = 500;   // 近 2 年日 K
-const ZOOM_BARS = 200;    // 首屏聚焦最近 200 根，可向左拖看更早
+const ZOOM_BARS = 60;     // 首屏聚焦最近 60 根，可向左拖看更早
 const SCORE_DAYS = 750;   // 分数窗口需覆盖 K 线全区间，否则左侧交易日没有分数
 const CHART_HEIGHT = 560;
 
@@ -40,18 +46,25 @@ interface Props {
 }
 
 export function StockMiniTerminalModal({ open, onClose, symbol, name, modelId, asOfDate }: Props) {
-  const [bars, setBars] = useState<KlineBar[]>([]);
+  const [rawBars, setRawBars] = useState<KlineBar[]>([]);
   const [scorePoints, setScorePoints] = useState<{ date: string; value: number }[]>([]);
   const [loading, setLoading] = useState(false);
 
   const suffixSymbol = useMemo(() => normalizeSymbol(symbol), [symbol]);
   const scoreSymbol = useMemo(() => normalizeSymbol(symbol), [symbol]);
+  const liveSymbols = useMemo(() => (suffixSymbol ? [suffixSymbol] : []), [suffixSymbol]);
+
+  const { snapshots: liveSnapshots } = useRealtimeSnapshots(liveSymbols, {
+    enabled: Boolean(open && suffixSymbol),
+    intervalMs: REALTIME_POLL_INTERVAL_MS,
+  });
+  const liveSnap = suffixSymbol ? liveSnapshots[suffixSymbol] ?? null : null;
 
   useEffect(() => {
     if (!open || !symbol) return;
     let cancelled = false;
     setLoading(true);
-    setBars([]);
+    setRawBars([]);
     setScorePoints([]);
 
     const endD = new Date();
@@ -69,7 +82,7 @@ export function StockMiniTerminalModal({ open, onClose, symbol, name, modelId, a
       ]);
       if (cancelled) return;
       if (klineRes.status === 'fulfilled') {
-        setBars(klineRes.value ?? []);
+        setRawBars(klineRes.value ?? []);
       }
       if (scoreRes.status === 'fulfilled') {
         setScorePoints(
@@ -90,7 +103,38 @@ export function StockMiniTerminalModal({ open, onClose, symbol, name, modelId, a
     };
   }, [open, symbol, suffixSymbol, scoreSymbol, modelId]);
 
-  const zoomStart = bars.length > ZOOM_BARS ? ((bars.length - ZOOM_BARS) / bars.length) * 100 : 0;
+  const lastDailyBar = rawBars.length ? rawBars[rawBars.length - 1] : null;
+  const liveSnapDateNorm = normalizeTradeDate(liveSnap?.trade_date);
+  const useLiveBar = useMemo(
+    () =>
+      canAppendRealtimeBar({
+        lastBar: lastDailyBar,
+        snapshot: liveSnap,
+        adjust: 'qfq',
+      }),
+    [lastDailyBar, liveSnap],
+  );
+
+  const bars = useMemo(() => {
+    if (!useLiveBar || !liveSnap) return rawBars;
+    return [
+      ...rawBars,
+      {
+        date: liveSnapDateNorm,
+        open: liveSnap.open,
+        high: liveSnap.high,
+        low: liveSnap.low,
+        close: liveSnap.price,
+        volume: liveSnap.volume > 0 ? liveSnap.volume * 100 : 0,
+        amount: liveSnap.amount,
+      },
+    ];
+  }, [rawBars, useLiveBar, liveSnap, liveSnapDateNorm]);
+
+  const zoomStart = bars.length > ZOOM_BARS
+    ? ((bars.length - ZOOM_BARS) / Math.max(bars.length - 1, 1)) * 100
+    : 0;
+  const liveUp = (liveSnap?.change_pct ?? 0) >= 0;
 
   return (
     <Modal
@@ -99,12 +143,22 @@ export function StockMiniTerminalModal({ open, onClose, symbol, name, modelId, a
       footer={null}
       width={1000}
       centered
-      destroyOnClose
+      destroyOnHidden
       title={
-        <span className="text-sm font-black text-slate-800">
-          {name || symbol}
-          <span className="ml-2 font-mono text-xs font-bold text-slate-400">{symbol}</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-black text-slate-800">{name || symbol}</span>
+          <span className="font-mono text-xs font-bold text-slate-400">{symbol}</span>
+          {useLiveBar && liveSnap && (
+            <>
+              <span className={`font-mono text-xs font-bold ${liveUp ? 'text-red-600' : 'text-emerald-600'}`}>
+                {liveSnap.price.toFixed(2)} {liveUp ? '+' : ''}{liveSnap.change_pct.toFixed(2)}%
+              </span>
+              <span className="rounded-md border border-indigo-100 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600">
+                实时 · {liveSnapDateNorm}
+              </span>
+            </>
+          )}
+        </div>
       }
     >
       <div style={{ height: CHART_HEIGHT }}>

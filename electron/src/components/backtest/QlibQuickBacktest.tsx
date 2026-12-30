@@ -1,5 +1,5 @@
 /**
- * Qlib专用快速回测组件（Native 模式）
+ * 快速回测组件
  * 仅支持标准参数配置，追求极致简洁与稳定性。
  */
 
@@ -7,7 +7,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Select } from 'antd';
 import { motion } from 'framer-motion';
 import {
-  Play, RefreshCw, BarChart3, Settings2, Info, AlertCircle, Copy, Check, ExternalLink, CalendarRange, Cpu,
+  Play, RefreshCw, BarChart3, Settings2, AlertCircle, Copy, Check, ExternalLink, CalendarRange, Cpu,
   Layers,
 } from 'lucide-react';
 
@@ -27,11 +27,12 @@ import { blendBacktestProgress, getBacktestStageMessage } from './progressUtils'
 import { getDefaultStrategyParams, sanitizeStrategyParams } from '../../shared/qlib/strategyParams';
 import { strategyManagementService } from '../../services/strategyManagementService';
 import { modelTrainingService, UserModelRecord } from '../../services/modelTrainingService';
-import type { StockPoolOption } from '../../services/stockPoolOptionService';
+import { getStockPoolMembers, type StockPoolOption } from '../../services/stockPoolOptionService';
 import { StockPoolPickerModal } from './StockPoolPickerModal';
 import { useAppSelector } from '../../store';
 import { selectCurrentMarket } from '../../store/slices/uiSlice';
 import { getMarketConfig } from '../../config/marketConfig';
+import { normalizeSymbol } from '../../utils/portfolioUtils';
 import dayjs from 'dayjs';
 
 /** 模型 metadata.market 与当前页签对齐。禁止 includes('US')：CUSTOM 会误判为美股。 */
@@ -70,6 +71,16 @@ const MARKET_UNIVERSE_PRESETS: Record<string, { label: string; value: string; cu
 
 const DEFAULT_TEMPLATE_ID = 'standard_topk';
 const DEFAULT_TEMPLATE = getTemplateById(DEFAULT_TEMPLATE_ID);
+const QUANTDB_INDEX_POOLS = new Set([
+  'all', 'all_a', 'a_share',
+  'sse50', 'sz50', '000016.sh',
+  'csi300', 'hs300', '000300.sh',
+  'csi500', 'zz500', '000905.sh',
+  'csi800', 'zz800', '000906.sh',
+  'csi1000', 'zz1000', '000852.sh',
+  'star', 'kc50', '000688.sh',
+  'gem', 'cyb', '399006.sz',
+]);
 
 export const QlibQuickBacktest: React.FC = () => {
   const stopPollingRef = useRef<(() => void) | null>(null);
@@ -368,28 +379,70 @@ export const QlibQuickBacktest: React.FC = () => {
       const resolvedUserId = storedUser?.id ?? storedUser?.user_id;
       if (!resolvedUserId) throw new Error('未登录或用户信息缺失');
 
+      const modelId = selectedModelId.trim();
+      const standardTopk = strategyType === DEFAULT_TEMPLATE_ID || strategyType === 'TopkDropout';
+      let quantdbTopk: BacktestConfig['quantdb_topk'];
+      if (currentMarket.toUpperCase() === 'CN' && standardTopk && !overrideCode) {
+        const universe = universePath.trim().toLowerCase().replace(/^pool:/, '');
+        const customPool = selectedCustomPool && !selectedCustomPool.is_system
+          && universePath === `pool:${selectedCustomPool.code}`
+          ? selectedCustomPool
+          : null;
+        if (customPool || QUANTDB_INDEX_POOLS.has(universe)) {
+          if (!modelId) throw new Error('请选择离线预测覆盖回测区间的模型');
+          const prediction = {
+            model_id: modelId,
+            prediction_source: 'offline' as const,
+            require_full_coverage: false,
+          };
+          if (customPool) {
+            const members = await getStockPoolMembers(customPool.pool_id, 20000);
+            const symbols = [...new Set(members.map(normalizeSymbol))];
+            if (symbols.length === 0) throw new Error('所选股票池没有可用成员');
+            if (symbols.every((symbol) => /^(6\d{5}\.SH|[03]\d{5}\.SZ)$/.test(symbol))) {
+              quantdbTopk = { ...prediction, symbols };
+            }
+          } else {
+            quantdbTopk = { ...prediction, universe };
+          }
+        }
+      }
+
       const config: BacktestConfig = {
         symbol: universePath,
         start_date: startDate,
         end_date: endDate,
         initial_capital: initialCapital,
         user_id: normalizeUserId(resolvedUserId),
-        // 全局股票池引用：后端 pool_id 优先于 universe 解析并物化
-        pool_id: universePath.startsWith('pool:') ? universePath : undefined,
-        strategy_type: strategyType,
         strategy_params: strategyParams,
         benchmark_symbol: benchmark,
-        strategy_code: overrideCode || strategyInfo?.code || '',
-        strategy_id: strategyInfo?.id,
-        model_id: selectedModelId || undefined,
         seed: seed.trim() === '' ? undefined : Number(seed),
         commission: 0.00025,
         // 成交价用户自选；signal_lag_days 恒为 1 避免前视偏差，禁止静默降级。
         deal_price: dealPrice,
         signal_lag_days: 1,
         allow_feature_signal_fallback: false,
-        qlib_provider_uri: marketConfig.qlibProviderUri,
-        qlib_region: marketConfig.qlibRegion,
+        ...(quantdbTopk ? {
+          strategy_type: 'TopkDropout',
+          engine: dealPrice === 'open' ? 'auto' : 'pandas',
+          quantdb_topk: quantdbTopk,
+          min_commission: 5,
+          stamp_duty: 0.0005,
+          transfer_fee: 0.00001,
+          min_transfer_fee: 0,
+          transfer_fee_all_markets: true,
+          impact_cost_coefficient: 0,
+          execution_slippage_bps: 0,
+        } : {
+          strategy_type: strategyType,
+          engine: 'auto',
+          pool_id: customPoolActive ? universePath : undefined,
+          strategy_code: overrideCode || strategyInfo?.code || '',
+          strategy_id: strategyInfo?.id,
+          model_id: modelId || undefined,
+          qlib_provider_uri: marketConfig.qlibProviderUri,
+          qlib_region: marketConfig.qlibRegion,
+        }),
       };
 
       setLastConfig(config);
@@ -498,22 +551,7 @@ export const QlibQuickBacktest: React.FC = () => {
         {/* 左侧配置栏 */}
         <div className="w-full xl:w-[520px] xl:min-w-[480px] xl:max-w-[560px] xl:border-r border-slate-200 bg-white/95 overflow-y-auto custom-scrollbar p-6 space-y-7 flex flex-col h-full">
 
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.25, delay: 0.05 }}
-            className="p-4 rounded-2xl border bg-indigo-50 border-indigo-100 flex items-start gap-3 shadow-sm"
-          >
-            <div className="w-9 h-9 rounded-2xl bg-indigo-500/10 flex items-center justify-center shrink-0">
-              <Info className="w-4 h-4 text-indigo-600" />
-            </div>
-            <div>
-              <div className="text-lg font-bold text-slate-800 tracking-tight">快速回测（标准参数模式）</div>
-              <div className="text-xs text-slate-500 leading-relaxed mt-1">
-                默认使用标准 Top-K 选股模板；前端显式参数优先，后端会自动做补全与兼容修复，适合快速验证截面信号的盈利表现。
-              </div>
-            </div>
-          </motion.div>
+          <h2 className="text-lg font-bold tracking-tight text-slate-800">快速回测</h2>
 
           {/* 模型选择 */}
           <motion.div
@@ -818,6 +856,7 @@ export const QlibQuickBacktest: React.FC = () => {
           onFixed={(repairedCode, strategyId) => {
             if (repairedCode) {
               setStrategyInfo(strategyInfo ? { ...strategyInfo, code: repairedCode, id: strategyId || strategyInfo.id } : null);
+              setStrategyType('CustomStrategy');
             }
           }}
         />

@@ -32,7 +32,9 @@ class BacktestPositionService:
     async def analyze(self, backtest_id: str, user_id: str, tenant_id: str = "default") -> PositionAnalysisResponse:
         try:
             # 1. 获取回测结果
-            result = await self._persistence.get_result(backtest_id, tenant_id=tenant_id)
+            result = await self._persistence.get_result(
+                backtest_id, tenant_id=tenant_id, user_id=user_id
+            )
             if not result:
                 raise ValueError(f"回测结果不存在: {backtest_id}")
 
@@ -81,15 +83,24 @@ class BacktestPositionService:
             symbol = p.get("symbol")
             weight = float(p.get("weight", 0))
 
-            # 获取股票信息
+            # 获取股票信息（兼容 StockInfo dataclass / dict / None）
             stock_info = await get_stock_info(symbol)
+            if isinstance(stock_info, dict):
+                stock_name = stock_info.get("name") or symbol
+                stock_sector = stock_info.get("industry") or "其他"
+            elif stock_info is not None:
+                stock_name = getattr(stock_info, "name", None) or symbol
+                stock_sector = getattr(stock_info, "industry", None) or "其他"
+            else:
+                stock_name = symbol
+                stock_sector = "其他"
 
             holdings.append(
                 PositionSummary(
                     symbol=symbol,
-                    name=stock_info.get("name", symbol),
+                    name=stock_name,
                     weight=weight,
-                    sector=stock_info.get("industry", "其他"),
+                    sector=stock_sector,
                 )
             )
 

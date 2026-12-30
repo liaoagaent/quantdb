@@ -44,6 +44,7 @@ from backend.shared.stock_pool.builtins import (
     get_builtin,
 )
 from backend.shared.stock_pool.constants import POOL_TYPE_SYSTEM_ETF
+from backend.shared.stock_utils import StockCodeUtil
 
 logger = logging.getLogger(__name__)
 
@@ -437,17 +438,18 @@ class QuantDBDataHub:
         existing = [d for d in dates if (base / f"dt={d}").is_dir()]
         if not existing:
             return pd.DataFrame()
-        paths = ", ".join(
-            f"'{str(base / f'dt={d}' / '*.parquet').replace(chr(92), '/')}'"
+        paths = [
+            (base / f"dt={d}" / "*.parquet").as_posix()
             for d in existing
-        )
-        sql = f"SELECT {cols}, dt FROM read_parquet([{paths}], hive_partitioning=true, union_by_name=true)"
+        ]
+        sql = f"SELECT {cols}, dt FROM read_parquet(?, hive_partitioning=true, union_by_name=true)"
         if where_sql:
             sql += f" WHERE {where_sql}"
         if order_by:
             sql += f" ORDER BY {order_by}"
         try:
-            return self._exact_conn().execute(sql, bind or []).fetchdf()
+            params = [paths, *(bind or [])]
+            return self._exact_conn().execute(sql, params).fetchdf()
         except Exception as exc:
             logger.warning("精确分区查询失败 %s: %s", rel_path, exc)
             return pd.DataFrame()
@@ -484,10 +486,10 @@ class QuantDBDataHub:
         existing = [d for d in dates if (base / f"dt={d}").is_dir()]
         if not existing:
             return pd.DataFrame()
-        paths = ", ".join(
-            f"'{str(base / f'dt={d}' / '*.parquet').replace(chr(92), '/')}'"
+        paths = [
+            (base / f"dt={d}" / "*.parquet").as_posix()
             for d in existing
-        )
+        ]
         placeholders = ", ".join("?" for _ in symbols)
         if columns:
             # 内层必须带 dt 供 ROW_NUMBER 排序与外层输出；不做列裁剪时 SELECT * 已含 dt
@@ -499,7 +501,7 @@ class QuantDBDataHub:
             sql = f"""
                 SELECT {outer_sel} FROM (
                     SELECT {inner_sel}
-                    FROM read_parquet([{paths}], hive_partitioning=true)
+                    FROM read_parquet(?, hive_partitioning=true)
                     WHERE symbol IN ({placeholders})
                 ) WHERE rn = 1
             """
@@ -507,12 +509,12 @@ class QuantDBDataHub:
             sql = f"""
                 SELECT * EXCLUDE (rn) FROM (
                     SELECT *, ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY dt DESC) AS rn
-                    FROM read_parquet([{paths}], hive_partitioning=true)
+                    FROM read_parquet(?, hive_partitioning=true)
                     WHERE symbol IN ({placeholders})
                 ) WHERE rn = 1
             """
         try:
-            return self._exact_conn().execute(sql, list(symbols)).fetchdf()
+            return self._exact_conn().execute(sql, [paths, *symbols]).fetchdf()
         except Exception as exc:
             logger.warning("最新行查询失败 %s: %s", view, exc)
             return pd.DataFrame()
@@ -601,19 +603,99 @@ class QuantDBDataHub:
         subdir = view_map.get(adjust, "daily_forward")
 
         dates = self._partition_dates(f"1_kline_data/{subdir}", start, end)
+        df = pd.DataFrame()
+        if dates:
+            df = self._read_partitioned(
+                f"1_kline_data/{subdir}",
+                dates,
+                where_sql=f"symbol = '{symbol}'",
+                order_by="dt",
+            )
+        if df.empty and StockCodeUtil.is_etf(symbol):
+            # ETF 日线不在 1_kline_data，独立落在 4_bond_etf/etf_kline
+            return self._read_etf_daily_kline(symbol, start, end, adjust=adjust)
+        if df.empty:
+            return df
+
+        return self._normalize_kline(df)
+
+    def _read_etf_daily_kline(
+        self,
+        symbol: str,
+        start: date,
+        end: date,
+        *,
+        adjust: str = "qfq",
+    ) -> pd.DataFrame:
+        """从 ``4_bond_etf/etf_kline`` 读取 ETF 日线并应用复权口径。
+
+        ETF 原始分区只有不复权价；``qfq`` / ``hfq`` 用
+        ``3_financial_data/etf_adjust_factors/{symbol}.parquet`` 的累计后复权因子：
+        - hfq: raw * factor
+        - qfq: raw * factor / latest_factor（锚定最新价，与股票 daily_forward 一致）
+        缺因子文件/行时按因子 1.0 处理（等价不复权）。
+        """
+        dates = self._partition_dates("4_bond_etf/etf_kline", start, end)
         if not dates:
             return pd.DataFrame()
-
         df = self._read_partitioned(
-            f"1_kline_data/{subdir}",
+            "4_bond_etf/etf_kline",
             dates,
             where_sql=f"symbol = '{symbol}'",
             order_by="dt",
         )
         if df.empty:
             return df
-
-        return self._normalize_kline(df)
+        df = self._normalize_kline(df)
+        if adjust not in ("qfq", "hfq") or df.empty or "trade_date" not in df.columns:
+            return df
+        try:
+            adj_path = (
+                self.data_dir
+                / "3_financial_data"
+                / "etf_adjust_factors"
+                / f"{symbol}.parquet"
+            )
+            if not adj_path.exists():
+                return df
+            adj = pd.read_parquet(adj_path, columns=["time", "adj_factor"])
+            if adj.empty:
+                return df
+            adj["trade_date"] = pd.to_datetime(
+                adj["time"], errors="coerce"
+            ).astype("datetime64[ns]")
+            adj["adj_factor"] = pd.to_numeric(adj["adj_factor"], errors="coerce")
+            adj = (
+                adj.dropna(subset=["trade_date", "adj_factor"])
+                .sort_values("trade_date")
+                .drop_duplicates(subset=["trade_date"], keep="last")
+                [["trade_date", "adj_factor"]]
+            )
+            if adj.empty:
+                return df
+            latest_factor = float(adj["adj_factor"].iloc[-1]) or 1.0
+            df["trade_date"] = pd.to_datetime(
+                df["trade_date"], errors="coerce"
+            ).astype("datetime64[ns]")
+            df = df.sort_values("trade_date")
+            df = pd.merge_asof(
+                df, adj, on="trade_date", direction="backward"
+            )
+            # 因子序列起点之前的日期用序列首个因子，避免误按 1.0 处理
+            first_factor = float(adj["adj_factor"].iloc[0])
+            df["adj_factor"] = df["adj_factor"].fillna(first_factor).ffill().fillna(1.0)
+            mult = (
+                df["adj_factor"].astype(float)
+                if adjust == "hfq"
+                else df["adj_factor"].astype(float) / latest_factor
+            )
+            for col in ("open", "high", "low", "close"):
+                if col in df.columns:
+                    df[col] = pd.to_numeric(df[col], errors="coerce") * mult
+            df = df.drop(columns=["adj_factor"])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("读取 ETF 复权因子失败 %s: %s", symbol, exc)
+        return df
 
     def fetch_daily_kline_batch(
         self,
@@ -844,13 +926,22 @@ class QuantDBDataHub:
                 df = df[df[col] == index_symbol]
                 break
 
-        # 同一成分可能在多份快照中重复出现，按成分代码去重
+        # V1 指数权重文件含多年历史，默认仅保留最新日期截面，避免保留 2016 年旧权重
+        date_col = next(
+            (c for c in ("Enddt", "enddt", "trade_date", "date", "dt") if c in df.columns),
+            None,
+        )
+        if date_col and df[date_col].notna().any():
+            max_date = df[date_col].dropna().max()
+            df = df[df[date_col] == max_date]
+
+        # 同一成分可能在多份快照中重复出现，按成分代码去重（保留最后一条）
         symbol_col = next(
             (c for c in ("Symbol", "symbol", "wind_code", "ConstituentCode") if c in df.columns),
             None,
         )
         if symbol_col:
-            df = df.drop_duplicates(subset=[symbol_col])
+            df = df.drop_duplicates(subset=[symbol_col], keep="last")
 
         return df.reset_index(drop=True)
 
